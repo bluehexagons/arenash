@@ -1,14 +1,14 @@
 ;(function () {
   'use strong'
-  var vec2 = window.vec2
-  var mat3 = window.mat3
-  var requestAnimationFrame = window.requestAnimationFrame
+  let vec2 = window.vec2
+  let mat3 = window.mat3
+  let requestAnimationFrame = window.requestAnimationFrame
 
-  var canvas = document.createElement('canvas')
-  var ctx = canvas.getContext('2d')
-  var mp = vec2.create()
-  var ma = 0
-  var bindings = {
+  let canvas = document.createElement('canvas')
+  let ctx = canvas.getContext('2d')
+  let mp = vec2.create()
+  let ma = 0
+  let bindings = {
     'M1': 'shoot',
     'M3': 'swap',
     87: 'up', // w
@@ -28,14 +28,14 @@
     16: 'shift', // shift
     32: 'hand' // space
   }
-  var keyNames = {
+  let keyNames = {
     16: 'shift',
     32: 'space'
   }
-  var boundKeys = (function () {
-    var reversed = {}
-    var i
-    var val
+  let boundKeys = (function () {
+    let reversed = {}
+    let i
+    let val
     for (i in bindings) {
       if (bindings.hasOwnProperty(i)) {
         val = bindings[i]
@@ -48,22 +48,22 @@
     }
     return reversed
   }())
-  var pressed = {}
-  var held = {}
-  var released = {}
-  var undef = 'undefined'
-  var framerate = 60
-  var frameMsTime = 1000 / 60
-  var frameTime = 1 / framerate
-  var mouseNames = {0: 'M1', 1: 'M2', 2: 'M3'}
-  var needsReset = []
-  var collisionMasks = {
+  let pressed = {}
+  let held = {}
+  let released = {}
+  let undef = 'undefined'
+  let framerate = 60
+  let frameMsTime = 1000 / 60
+  let frameTime = 1 / framerate
+  let mouseNames = {0: 'M1', 1: 'M2', 2: 'M3'}
+  let needsReset = []
+  let collisionMasks = {
     player: 1 << 0,
     shield: 1 << 1,
     enemy: 1 << 2
   }
-  var hulls = {}
-  var models = {
+  let hulls = {}
+  let models = {
     square: [
       [-1, 1],
       [1, 1],
@@ -345,21 +345,21 @@
       [-0.490998, 0.885986], [-0.279874, 0.758387], [-0.403720, 0.938979],
       [-0.403720, 0.938979], [-0.324057, 0.916946], [-0.335121, 1.006353]]
   }
-  var resetInput = function () {
-    var i = needsReset.length
-    var key
+  let resetInput = function () {
+    let i = needsReset.length
+    let key
     while (i--) {
       key = needsReset[i]
       pressed[key] = false
       released[key] = false
     }
   }
-  var segIntersection2 = (function () {
-    var b = vec2.create()
-    var c = vec2.create()
-    var d = vec2.create()
+  let segIntersection2 = (function () {
+    let b = vec2.create()
+    let c = vec2.create()
+    let d = vec2.create()
     return function (out, a1, a2, b1, b2) {
-      var bXd, t, u
+      let bXd, t, u
       vec2.subtract(b, a2, a1)
       vec2.subtract(d, b2, b1)
       bXd = vec2.crossVal(b, d)
@@ -382,12 +382,12 @@
       return true
     }
   }())
-  var segIntersection = (function () {
-    var s1 = vec2.create()
-    var s2 = vec2.create()
-    var s3 = vec2.create()
+  let segIntersection = (function () {
+    let s1 = vec2.create()
+    let s2 = vec2.create()
+    let s3 = vec2.create()
     return function (out, a1, a2, b1, b2) {
-      var s, t, s2Xs1i
+      let s, t, s2Xs1i
       s1[0] = a2[0] - a1[0]
       s1[1] = a2[1] - a1[1]
       s2[0] = b2[0] - b1[0]
@@ -427,16 +427,16 @@
     s = Date.now();i = 1000000;while (i--) { test(segIntersection, fail); test(segIntersection, success); }console.log(Date.now() - s)
     s = Date.now();i = 1000000;while (i--) { test(segIntersection2, fail); test(segIntersection2, success); }console.log(Date.now() - s)
   */
-  var LinkedList = function () {
-    var links = []
-    var start = { prev: null, next: null }
-    var last = start
-    var iter = start
-    var rm = false
-    var toArray = []
+  let LinkedList = function () {
+    let links = []
+    let start = { prev: null, next: null }
+    let last = start
+    let iter = start
+    let rm = false
+    let toArray = []
     this.length = 0
     this.push = function (data) {
-      var node
+      let node
       if (links.length > 0) {
         node = links[links.length - 1]
         node.data = data
@@ -469,7 +469,7 @@
       }
     }
     this.clear = function () {
-      var node = start
+      let node = start
       while (true) {
         node = node.next
         if (node === null) {
@@ -486,7 +486,7 @@
       return iter.data
     }
     this.next = function () {
-      var node = iter.next
+      let node = iter.next
       if (node !== null) {
         iter = node
         rm = true
@@ -506,7 +506,7 @@
       rm = true
     }
     this.toArray = function () {
-      var node = start
+      let node = start
       toArray.length = 0
       while (true) {
         node = node.next
@@ -519,15 +519,15 @@
     }
     this.start = start
   }
-  var SortingList = function () {
-    var links = []
-    var start = { next: null }
-    var iter = start
-    var toArray = []
+  let SortingList = function () {
+    let links = []
+    let start = { next: null }
+    let iter = start
+    let toArray = []
     this.length = 0
     this.push = function (data) {
-      var node
-      var at = start
+      let node
+      let at = start
       if (links.length > 0) {
         node = links[links.length - 1]
         node.data = data
@@ -549,7 +549,7 @@
       } while (true)
     }
     this.clear = function () {
-      var node = start
+      let node = start
       while (true) {
         node = node.next
         if (node === null) {
@@ -563,7 +563,7 @@
       this.length = 0
     }
     this.clearNext = function () {
-      var node = iter.next
+      let node = iter.next
       if (node !== null) {
         iter = node
         links.push(node)
@@ -577,7 +577,7 @@
       return node && node.data
     }
     this.next = function () {
-      var node = iter.next
+      let node = iter.next
       if (node !== null) {
         iter = node
         return node.data
@@ -587,7 +587,7 @@
       }
     }
     this.toArray = function () {
-      var node = start
+      let node = start
       toArray.length = 0
       while (true) {
         node = node.next
@@ -600,17 +600,17 @@
     }
     this.start = start
   }
-  var now = Date.now()
+  let now = Date.now()
   // entities = [],
-  var entities = new LinkedList()
-  var bullets = new LinkedList()
-  var particles = new LinkedList()
-  var spawners = new LinkedList()
-  var colliders = new LinkedList()
-  var removed = {}
-  var scheduledForRemoval = new SortingList()
-  /* var scheduleRemoval = function (entity) {
-    var i, l = entities.length, index
+  let entities = new LinkedList()
+  let bullets = new LinkedList()
+  let particles = new LinkedList()
+  let spawners = new LinkedList()
+  let colliders = new LinkedList()
+  let removed = {}
+  let scheduledForRemoval = new SortingList()
+  /* let scheduleRemoval = function (entity) {
+    let i, l = entities.length, index
     for (i = 0; i < l; i++) {
       if (entities[i] === entity) {
         index = i
@@ -620,14 +620,14 @@
       }
     }
   } */
-  /* var entityGarbageThreshold = 128
-  var garbageCollectTime = 1000
-  var collecting = false
-  var nextCollection = now + garbageCollectTime
-  var collectGarbageEntities = function () {
-    var index
-    var nindex
-    var ct = 1
+  /* let entityGarbageThreshold = 128
+  let garbageCollectTime = 1000
+  let collecting = false
+  let nextCollection = now + garbageCollectTime
+  let collectGarbageEntities = function () {
+    let index
+    let nindex
+    let ct = 1
     index = scheduledForRemoval.clearNext()
     delete removed[index]
     nindex = scheduledForRemoval.clearNext()
@@ -655,14 +655,14 @@
   console.log('result should be: ', [3, 999, 1, 9000], {}, [])
   console.log(entities);console.log(removed);console.log(scheduledForRemoval.toArray())
   */
-  var equipment = (function () {
-    var tick = {}
+  let equipment = (function () {
+    let tick = {}
     tick.singleWeapon = function (ship) {
       ship.equipment = new tick.singleWeapon.Equipment(ship)
       ship.ticks.push(tick.singleWeapon.tick)
     }
     tick.singleWeapon.Equipment = (function () {
-      var equipment = {
+      let equipment = {
         equip: function (weapon) {
           if (this.weapon) {
             returnToHand(this.weapon.card)
@@ -736,17 +736,17 @@
     }
     return tick
   }())
-  var shipTick = (function () {
-    var tick = {}
-    var normalized = 1 / Math.sqrt(2)
+  let shipTick = (function () {
+    let tick = {}
+    let normalized = 1 / Math.sqrt(2)
     tick.standard = function (ship) {
       // ship.movementSpeed: units/s
       ship.movementSpeed *= frameTime
       ship.ticks.push(tick.standard.tick)
     }
     tick.standard.tick = function (ship) {
-      var dx = (held.left ? -1 : 0) + (held.right ? 1 : 0)
-      var dy = (held.up ? 1 : 0) + (held.down ? -1 : 0)
+      let dx = (held.left ? -1 : 0) + (held.right ? 1 : 0)
+      let dy = (held.up ? 1 : 0) + (held.down ? -1 : 0)
       if (dx !== 0 && dy !== 0) {
         dx *= normalized
         dy *= normalized
@@ -780,20 +780,20 @@
     }
     return tick
   }())
-  var copyProps = function (from, to) {
-    var key
+  let copyProps = function (from, to) {
+    let key
     for (key in from) {
       if (from.hasOwnProperty(key)) {
         to[key] = from[key]
       }
     }
   }
-  var makeHull = function (name) {
-    var hull
-    var model
-    var arr
-    var i
-    var point
+  let makeHull = function (name) {
+    let hull
+    let model
+    let arr
+    let i
+    let point
     // return [] // why was this here if function wasn't even used?
     if (hulls[name]) {
       hull = hulls[name]
@@ -812,14 +812,14 @@
     }
     return arr
   }
-  var towardAngle = function (fromRad, toRad, byRad) {
+  let towardAngle = function (fromRad, toRad, byRad) {
     if (toRad < fromRad) {
       byRad = -byRad
     }
     return fromRad + byRad
   }
-  var MeshInstance = (function () {
-    var MeshInstance = function MeshInstance (modelName, scale, rotation) {
+  let MeshInstance = (function () {
+    let MeshInstance = function MeshInstance (modelName, scale, rotation) {
       this.model = models[modelName]
       this.mesh = copyModel(this.model)
       this.scale = scale
@@ -840,7 +840,7 @@
       }
     }
     MeshInstance.prototype.update = function () {
-      var i, model, mesh, transform
+      let i, model, mesh, transform
       if (this.stale) {
         mat3.setTransform(this.transform, this.scale, this.rotation)
         model = this.model
@@ -855,23 +855,23 @@
     }
     return MeshInstance
   }())
-  var copyModel = function (model) {
-    var arr = []
-    var i = model.length
-    var o = {}
+  let copyModel = function (model) {
+    let arr = []
+    let i = model.length
+    let o = {}
     arr.length = i
     while (i--) {
       arr[i] = [model[i][0], model[i][1]]
     }
     return arr
   }
-  var CollisionData = function (entity, mask) {
+  let CollisionData = function (entity, mask) {
     this.entity = entity
     this.mask = mask
     this.mesh = entity.collisionMesh || entity.mesh.mesh
     this.node = colliders.push(this)
   }
-  var hitHandlers = {
+  let hitHandlers = {
     reduceAndRemove: function (bullet) {
       this.hitpoints -= 256
       if (this.hitpoints < 0) {
@@ -882,7 +882,7 @@
       }
     }
   }
-  var ships = {
+  let ships = {
     Dream: function (data) {
       data = data || {}
       this.modelName = 'dream'
@@ -1028,11 +1028,11 @@
     // doFor(this.weapon, this.weapon.equip)
     }
   }
-  var makeShip = function (data) {
+  let makeShip = function (data) {
     return new ships[data.kind](data)
   }
-  var weaponTick = (function () {
-    var tick = {}
+  let weaponTick = (function () {
+    let tick = {}
     tick.auto = function (weapon) {
       weapon.nextFire = 0
       weapon.fireRate = weapon.fireRate || 0
@@ -1082,12 +1082,12 @@
     }
     return tick
   }())
-  var weaponShoot = {
+  let weaponShoot = {
     shootProjectile: function (weapon) {
       bullets.push(new weapon.projectile(weapon.projectileData, ship))
     }
   }
-  var weapons = {
+  let weapons = {
     Pewgun: function (data) {
       data = data || {}
       this.scale = 50
@@ -1120,13 +1120,13 @@
       this.mesh.update()
     }
   }
-  var attachWeapon = function (weapon, parent, position, rotation) {
+  let attachWeapon = function (weapon, parent, position, rotation) {
     weapon.parent = parent
     weapon.pos = position
     weapon.mesh.setRotation(rotation)
   }
-  var makeWeapon = function (data, parent, position, rotation) {
-    var weapon = new weapons[data.kind](data)
+  let makeWeapon = function (data, parent, position, rotation) {
+    let weapon = new weapons[data.kind](data)
     if (parent) {
       weapon.parent = parent
       weapon.pos = position
@@ -1134,7 +1134,7 @@
     }
     return weapon
   }
-  var behaviors = {
+  let behaviors = {
     moveForward: function (entity) {
       vec2.copy(entity.lastPos, entity.pos)
       vec2.add(entity.pos, entity.pos, entity.delta)
@@ -1145,7 +1145,7 @@
       }
     }
   }
-  var particleBehaviors = {
+  let particleBehaviors = {
     putOnMouse: function (entity) {
       entity.pos[0] = mp[0]
       entity.pos[1] = mp[1]
@@ -1156,8 +1156,8 @@
       }
     }
   }
-  var effects = (function () {
-    var effects = {}
+  let effects = (function () {
+    let effects = {}
     effects.Cursor = function () {
       // this.parent = parent
       this.parent = undefined
@@ -1171,23 +1171,23 @@
     effects.Cursor.prototype.model = models.triangle
     return effects
   }())
-  // var collisionHistory = []
-  var bulletCollisions = {
+  // let collisionHistory = []
+  let bulletCollisions = {
     line: (function () {
-      var point = vec2.create()
-      var p1 = vec2.create()
-      var p2 = vec2.create()
-      var p3 = vec2.create()
+      let point = vec2.create()
+      let p1 = vec2.create()
+      let p2 = vec2.create()
+      let p3 = vec2.create()
       return function (bullet) {
-        // var cell = colliders
-        var collider
-        var mask = bullet.mask
-        var mesh
-        var i
-        var l
-        var lp
-        var p
-        var ep
+        // let cell = colliders
+        let collider
+        let mask = bullet.mask
+        let mesh
+        let i
+        let l
+        let lp
+        let p
+        let ep
         while (true) {
           collider = colliders.next()
           if (collider === null) {
@@ -1227,13 +1227,13 @@
       }
     }())
   }
-  var projectiles = (function () {
-    var projectiles = {}
+  let projectiles = (function () {
+    let projectiles = {}
     projectiles.Bullet = function (data, parent) {
-      var speedVariance = Math.random() * 2 - 1
-      var scale = 30
-      var rotation = parent.mesh.rotation + ((Math.random() * 2 - 1) * data.spread)
-      var speed = (data.speed + (speedVariance * data.variance)) * frameTime
+      let speedVariance = Math.random() * 2 - 1
+      let scale = 30
+      let rotation = parent.mesh.rotation + ((Math.random() * 2 - 1) * data.spread)
+      let speed = (data.speed + (speedVariance * data.variance)) * frameTime
       // this.killOn = now + Math.abs(speedVariance * data.lifetime)
       this.killOn = now + data.lifetime
       this.mask = data.mask
@@ -1248,7 +1248,7 @@
     projectiles.Bullet.prototype.modelName = 'triangle'
     return projectiles
   }())
-  var cards = [
+  let cards = [
     {
       name: 'Bears',
       clone: true,
@@ -1370,10 +1370,10 @@
       }
     }
   ]
-  var spawnTicks = (function () {
-    var randomShip = function (chance, ShipType, data) {
+  let spawnTicks = (function () {
+    let randomShip = function (chance, ShipType, data) {
       return function () {
-        var spawnShip
+        let spawnShip
         if (Math.random() < chance) {
           console.log('spawning')
           spawnShip = new ShipType(data)
@@ -1391,15 +1391,15 @@
       })
     }
   }())
-  var hand = []
-  var discarded = []
-  var ship = null
-  var lastPlayedIndex = null
-  var returnToHand = function (card) {
+  let hand = []
+  let discarded = []
+  let ship = null
+  let lastPlayedIndex = null
+  let returnToHand = function (card) {
     hand.push(card)
   }
-  var checkForPlayedCard = function () {
-    var i = hand.length
+  let checkForPlayedCard = function () {
+    let i = hand.length
     while (i--) {
       if (pressed[i]) {
         lastPlayedIndex = i
@@ -1408,8 +1408,8 @@
     }
     return null
   }
-  var buildCard = function (card) {
-    var cardClone
+  let buildCard = function (card) {
+    let cardClone
     if (card.ship || card.weapon || card.clone) {
       cardClone = {}
       copyProps(card, cardClone)
@@ -1423,8 +1423,8 @@
     }
     return card
   }
-  var playCard = function (card) {
-    var oldShip
+  let playCard = function (card) {
+    let oldShip
     if (card.ship) {
       oldShip = ship
       ship = card.ship
@@ -1466,22 +1466,22 @@
     } else {
     }
   }
-  var doTicks = function (thing) {
-    var i
-    var l = thing.ticks.length
+  let doTicks = function (thing) {
+    let i
+    let l = thing.ticks.length
     for (i = 0; i < l; i++) {
       thing.ticks[i](thing)
     }
   }
-  var doFor = function (thing, array) {
-    var i
-    var l = array.length
+  let doFor = function (thing, array) {
+    let i
+    let l = array.length
     for (i = 0; i < l; i++) {
       array[i](thing)
     }
   }
-  var shipWaiting = function () {
-    var played = checkForPlayedCard()
+  let shipWaiting = function () {
+    let played = checkForPlayedCard()
     if (played !== null) {
       if (played.ship) {
         // while waiting for a ship to be played, only let ships get played
@@ -1492,13 +1492,13 @@
       }
     }
   }
-  // var temp = vec2.create()
-  // var rotated = false
-  var arena = function () {
-    var newMA
-    var entity
-    var played = checkForPlayedCard()
-    var spawner
+  // let temp = vec2.create()
+  // let rotated = false
+  let arena = function () {
+    let newMA
+    let entity
+    let played = checkForPlayedCard()
+    let spawner
     // vec2.transformMat3(temp, ship.pos, camera)
 
     if (played !== null) {
@@ -1545,29 +1545,29 @@
       doTicks(entity)
     }
   }
-  var activeTick = shipWaiting
-  var pan = (function () {
-    // var v = vec2.create()
+  let activeTick = shipWaiting
+  let pan = (function () {
+    // let v = vec2.create()
     return function (delta) {
       mat3.translate(camera, camera, delta)
       mat3.screen(icamera, camera)
     }
   }())
-  var scale = (function () {
-    // var v = vec2.create()
+  let scale = (function () {
+    // let v = vec2.create()
     return function (scale) {
       mat3.scale(camera, camera, scale)
       mat3.screen(icamera, camera)
     }
   }())
-  var startTime = Date.now()
-  var frame = 0
-  var maxCalcTime = 1000 / 15 | 0
-  var performance = window.performance
-  var frameStart = 0.0
-  // var lastFrameStart = 0.0
-  var gameTick = function () {
-    var f = ((Date.now() - startTime) / 1000 * framerate) | 0
+  let startTime = Date.now()
+  let frame = 0
+  let maxCalcTime = 1000 / 15 | 0
+  let performance = window.performance
+  let frameStart = 0.0
+  // let lastFrameStart = 0.0
+  let gameTick = function () {
+    let f = ((Date.now() - startTime) / 1000 * framerate) | 0
     for (; frame < f; frame++) {
       now = frame * frameMsTime
       activeTick()
@@ -1587,15 +1587,15 @@
       }
     } */
   }
-  var camera = mat3.create()
-  var icamera = mat3.create()
-  var render = (function () {
-    var p1 = vec2.create()
-    var p2 = vec2.create()
-    var p3 = vec2.create()
+  let camera = mat3.create()
+  let icamera = mat3.create()
+  let render = (function () {
+    let p1 = vec2.create()
+    let p2 = vec2.create()
+    let p3 = vec2.create()
     return function (model, parent) {
-      var i = model.length
-      var pos = parent.pos
+      let i = model.length
+      let pos = parent.pos
       // vec2.transformMat3(pos, parent.pos, camera)
       ctx.beginPath()
       while (i >= 3) {
@@ -1620,11 +1620,11 @@
       ctx.stroke()
     }
   }())
-  var renderHull = (function () {
-    var vec = vec2.create()
-    var pos = vec2.create()
+  let renderHull = (function () {
+    let vec = vec2.create()
+    let pos = vec2.create()
     return function (hull, parent, transform) {
-      var i = hull.length - 1
+      let i = hull.length - 1
       // vec2.transformMat3(pos, parent.pos, camera)
       pos = parent.pos
       ctx.beginPath()
@@ -1647,12 +1647,12 @@
       }
     }
   }())
-  var pointCollide = (function () {
-    var a = vec2.create()
-    var b = vec2.create()
-    var c = vec2.create()
+  let pointCollide = (function () {
+    let a = vec2.create()
+    let b = vec2.create()
+    let c = vec2.create()
     return function (point, model, parent) {
-      var i = model.length
+      let i = model.length
       while (i - 3 >= 0) {
         i -= 3
         vec2.add(a, model[i], parent.pos)
@@ -1666,12 +1666,12 @@
       return false
     }
   }())
-  var inTri = (function () {
-    var v0 = vec2.create()
-    var v1 = vec2.create()
-    var v2 = vec2.create()
+  let inTri = (function () {
+    let v0 = vec2.create()
+    let v1 = vec2.create()
+    let v2 = vec2.create()
     return function (p, a, b, c) {
-      var dot00, dot01, dot02, dot11, dot12, invDenom, u, v
+      let dot00, dot01, dot02, dot11, dot12, invDenom, u, v
       // Compute vectors
       vec2.subtract(v0, c, a)
       vec2.subtract(v1, b, a)
@@ -1693,14 +1693,14 @@
       return (u >= 0) && (v >= 0) && (u + v < 1)
     }
   }())
-  var renderTick = function () {
-    var entity
-    var i
+  let renderTick = function () {
+    let entity
+    let i
     requestAnimationFrame(renderTick)
     frameStart = performance.now()
     gameTick()
 
-    // var renderStart = pnow()
+    // let renderStart = pnow()
     ctx.strokeStyle = 'white'
     ctx.fillStyle = '#202020'
     ctx.fillRect(-width, -height, width * 2, height * 2)
@@ -1760,8 +1760,8 @@
     }
     ctx.restore()
   }
-  var startGame = function () {
-    var rawHand = [cards[6], cards[1], cards[2], cards[3], cards[4], cards[5]]
+  let startGame = function () {
+    let rawHand = [cards[6], cards[1], cards[2], cards[3], cards[4], cards[5]]
     requestAnimationFrame(renderTick)
     // gameLoopTimer = setInterval(gameTick, 1000 / framerate)
 
@@ -1770,8 +1770,8 @@
     ctx.font = '20pt Arial'
     ctx.lineWidth = 1 / 3
   }
-  var width = 0
-  var height = 0
+  let width = 0
+  let height = 0
   window.getShip = function () { return ship }
   document.body.style.margin = '0px'
   canvas.style.width = '100%'
@@ -1785,7 +1785,7 @@
     e.preventDefault()
   }, false)
   canvas.addEventListener('mousedown', function (e) {
-    var name = bindings[mouseNames[e.button]]
+    let name = bindings[mouseNames[e.button]]
     if (typeof name !== undef && !held[name]) {
       pressed[name] = true
       held[name] = true
@@ -1794,7 +1794,7 @@
     e.preventDefault()
   }, false)
   canvas.addEventListener('mouseup', function (e) {
-    var name = bindings[mouseNames[e.button]]
+    let name = bindings[mouseNames[e.button]]
     if (typeof name !== undef) {
       pressed[name] = false
       held[name] = false
@@ -1806,7 +1806,7 @@
     e.preventDefault()
   }, false)
   window.addEventListener('keydown', function (e) {
-    var name = bindings[e.keyCode]
+    let name = bindings[e.keyCode]
     if (typeof name !== undef && !held[name]) {
       pressed[name] = true
       held[name] = true
@@ -1814,7 +1814,7 @@
     }
   }, false)
   window.addEventListener('keyup', function (e) {
-    var name = bindings[e.keyCode]
+    let name = bindings[e.keyCode]
     if (typeof name !== undef) {
       held[name] = false
       released[name] = true
@@ -1851,7 +1851,7 @@
   document.body.appendChild(canvas)
 
   vec2.crossVal = function (a, b) {
-    var z = a[0] * b[1] - a[1] * b[0]
+    let z = a[0] * b[1] - a[1] * b[0]
     return z
   }
 
@@ -1859,36 +1859,36 @@
     return Math.atan2(a[1], a[0])
   }
   mat3.rotateBetweenPoints = function (out, m, a, b) {
-    var r = Math.atan2(b[1] - a[1], b[0] - a[0]) - Math.PI * 0.5
-    var mr = mat3.angle(m)
+    let r = Math.atan2(b[1] - a[1], b[0] - a[0]) - Math.PI * 0.5
+    let mr = mat3.angle(m)
     mat3.rotate(out, m, r - mr)
   }
   mat3.rotateTo = function (out, a, r) {
-    var r1 = mat3.angle(a)
+    let r1 = mat3.angle(a)
     mat3.rotate(out, a, r - r1)
   }
   mat3.copyRotation = function (out, a, b) {
-    var r1 = mat3.angle(a)
-    var r2 = mat3.angle(b)
+    let r1 = mat3.angle(a)
+    let r2 = mat3.angle(b)
     mat3.rotate(out, a, r2 - r1)
   }
   mat3.screen = function (out, a) {
-    var a00 = a[0]
-    var a01 = a[1]
-    var a02 = a[2]
-    var a10 = a[3]
-    var a11 = a[4]
-    var a12 = a[5]
-    var a20 = a[6]
-    var a21 = a[7]
-    var a22 = a[8]
+    let a00 = a[0]
+    let a01 = a[1]
+    let a02 = a[2]
+    let a10 = a[3]
+    let a11 = a[4]
+    let a12 = a[5]
+    let a20 = a[6]
+    let a21 = a[7]
+    let a22 = a[8]
 
-    var b01 = a22 * a11 - a12 * a21
-    var b11 = -a22 * a10 + a12 * a20
-    var b21 = a21 * a10 - a11 * a20
+    let b01 = a22 * a11 - a12 * a21
+    let b11 = -a22 * a10 + a12 * a20
+    let b21 = a21 * a10 - a11 * a20
 
     // Calculate the determinant
-    var det = a00 * b01 + a01 * b11 + a02 * b21
+    let det = a00 * b01 + a01 * b11 + a02 * b21
 
     if (!det) {
       return null
@@ -1906,15 +1906,15 @@
     out[8] = (a11 * a00 - a01 * a10) * det
   }
   mat3.translateInPlaceTo = function (out, v) {
-    var x = v[0]
-    var y = v[1]
+    let x = v[0]
+    let y = v[1]
     out[6] = x * out[0] + y * out[3] + out[6]
     out[7] = x * out[1] + y * out[4] + out[7]
     out[8] = x * out[2] + y * out[5] + out[8]
   }
   mat3.setTransform = function (out, scale, rad) {
-    var s = Math.sin(rad)
-    var c = Math.cos(rad)
+    let s = Math.sin(rad)
+    let c = Math.cos(rad)
     out[0] = c * scale
     out[1] = s * scale
     out[2] = 0
