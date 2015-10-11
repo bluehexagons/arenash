@@ -1,5 +1,5 @@
 ;(function () {
-  'use strict'
+  'use strong'
   var vec2 = window.vec2
   var mat3 = window.mat3
   var requestAnimationFrame = window.requestAnimationFrame
@@ -52,7 +52,8 @@
   var held = {}
   var released = {}
   var undef = 'undefined'
-  var framerate = 100
+  var framerate = 60
+  var frameMsTime = 1000 / 60
   var frameTime = 1 / framerate
   var mouseNames = {0: 'M1', 1: 'M2', 2: 'M3'}
   var needsReset = []
@@ -469,7 +470,11 @@
     }
     this.clear = function () {
       var node = start
-      while (node = node.next) {
+      while (true) {
+        node = node.next
+        if (node === null) {
+          return
+        }
         // recycle nodes because why not?
         // never operates on start node, which is not used to store data
         links.push(node)
@@ -503,7 +508,11 @@
     this.toArray = function () {
       var node = start
       toArray.length = 0
-      while (node = node.next) {
+      while (true) {
+        node = node.next
+        if (node === null) {
+          break
+        }
         toArray.push(node.data)
       }
       return toArray
@@ -541,7 +550,11 @@
     }
     this.clear = function () {
       var node = start
-      while (node = node.next) {
+      while (true) {
+        node = node.next
+        if (node === null) {
+          break
+        }
         // recycle nodes because why not?
         // never operates on start node, which is not used to store data
         links.push(node)
@@ -576,7 +589,11 @@
     this.toArray = function () {
       var node = start
       toArray.length = 0
-      while (node = node.next) {
+      while (true) {
+        node = node.next
+        if (node === null) {
+          break
+        }
         toArray.push(node.data)
       }
       return toArray
@@ -638,7 +655,6 @@
   console.log('result should be: ', [3, 999, 1, 9000], {}, [])
   console.log(entities);console.log(removed);console.log(scheduledForRemoval.toArray())
   */
-  var gameLoopTimer
   var equipment = (function () {
     var tick = {}
     tick.singleWeapon = function (ship) {
@@ -1155,7 +1171,7 @@
     effects.Cursor.prototype.model = models.triangle
     return effects
   }())
-  var collisionHistory = []
+  // var collisionHistory = []
   var bulletCollisions = {
     line: (function () {
       var point = vec2.create()
@@ -1163,7 +1179,7 @@
       var p2 = vec2.create()
       var p3 = vec2.create()
       return function (bullet) {
-        var cell = colliders
+        // var cell = colliders
         var collider
         var mask = bullet.mask
         var mesh
@@ -1172,7 +1188,11 @@
         var lp
         var p
         var ep
-        while (collider = colliders.next()) {
+        while (true) {
+          collider = colliders.next()
+          if (collider === null) {
+            break
+          }
           if ((collider.mask & mask) !== 0) {
             mesh = collider.mesh
             l = mesh.length
@@ -1405,8 +1425,6 @@
   }
   var playCard = function (card) {
     var oldShip
-    var i
-    var fromHand
     if (card.ship) {
       oldShip = ship
       ship = card.ship
@@ -1474,8 +1492,8 @@
       }
     }
   }
-  var temp = vec2.create()
-  var rotated = false
+  // var temp = vec2.create()
+  // var rotated = false
   var arena = function () {
     var newMA
     var entity
@@ -1491,43 +1509,73 @@
     if (newMA !== ma) {
       ma = newMA
 
-      rotated = true
+      // rotated = true
     } else {
-      rotated = false
+      // rotated = false
     }
     doTicks(ship)
     // ship.mesh.update()
-    while (spawner = spawners.next()) {
+    while (true) {
+      spawner = spawners.next()
+      if (spawner === null) {
+        break
+      }
       spawner()
     }
-    while (entity = entities.next()) {
+    while (true) {
+      entity = entities.next()
+      if (entity === null) {
+        break
+      }
       doTicks(entity)
       entity.mesh.update()
     }
-    while (entity = bullets.next()) {
+    while (true) {
+      entity = bullets.next()
+      if (entity === null) {
+        break
+      }
       entity.collision(entity)
     }
-    while (entity = bullets.next()) {
+    while (true) {
+      entity = bullets.next()
+      if (entity === null) {
+        break
+      }
       doTicks(entity)
     }
   }
   var activeTick = shipWaiting
   var pan = (function () {
-    var v = vec2.create()
+    // var v = vec2.create()
     return function (delta) {
       mat3.translate(camera, camera, delta)
       mat3.screen(icamera, camera)
     }
   }())
   var scale = (function () {
-    var v = vec2.create()
+    // var v = vec2.create()
     return function (scale) {
       mat3.scale(camera, camera, scale)
       mat3.screen(icamera, camera)
     }
   }())
+  var startTime = Date.now()
+  var frame = 0
+  var maxCalcTime = 1000 / 15 | 0
+  var performance = window.performance
+  var frameStart = 0.0
+  // var lastFrameStart = 0.0
   var gameTick = function () {
-    now = Date.now()
+    var f = ((Date.now() - startTime) / 1000 * framerate) | 0
+    for (; frame < f; frame++) {
+      now = frame * frameMsTime
+      activeTick()
+      resetInput()
+      if (performance.now() - frameStart > maxCalcTime) {
+        break
+      }
+    }
     /* if (scheduledForRemoval.length !== 0) {
       if (!collecting) {
         collecting = true
@@ -1538,8 +1586,6 @@
         collecting = false
       }
     } */
-    activeTick()
-    resetInput()
   }
   var camera = mat3.create()
   var icamera = mat3.create()
@@ -1651,6 +1697,10 @@
     var entity
     var i
     requestAnimationFrame(renderTick)
+    frameStart = performance.now()
+    gameTick()
+
+    // var renderStart = pnow()
     ctx.strokeStyle = 'white'
     ctx.fillStyle = '#202020'
     ctx.fillRect(-width, -height, width * 2, height * 2)
@@ -1666,10 +1716,18 @@
       e = entities[i]
       !removed[i] && render(models.triangle, e, e.transform)
     } */
-    while (entity = entities.next()) {
+    while (true) {
+      entity = entities.next()
+      if (entity === null) {
+        break
+      }
       render(entity.mesh.mesh, entity)
     }
-    while (entity = bullets.next()) {
+    while (true) {
+      entity = bullets.next()
+      if (entity === null) {
+        break
+      }
       render(entity.mesh.mesh, entity)
     }
     ctx.fillStyle = 'blue'
@@ -1684,7 +1742,11 @@
     }
 
     ctx.fillStyle = 'cyan'
-    while (entity = particles.next()) {
+    while (true) {
+      entity = particles.next()
+      if (entity === null) {
+        break
+      }
       doTicks(entity)
       render(entity.mesh.mesh, entity)
     }
@@ -1701,7 +1763,7 @@
   var startGame = function () {
     var rawHand = [cards[6], cards[1], cards[2], cards[3], cards[4], cards[5]]
     requestAnimationFrame(renderTick)
-    gameLoopTimer = setInterval(gameTick, 1000 / framerate)
+    // gameLoopTimer = setInterval(gameTick, 1000 / framerate)
 
     hand = rawHand.map(buildCard)
     // particles.push(new effects.Cursor())
