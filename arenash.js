@@ -757,7 +757,7 @@
             lp = bullet.lastPos
             p = bullet.pos
             ep = collider.entity.pos
-            for (i = 0; i < l; i += 3) {
+            for (i = 0; i < l; i = i + 3) {
               // note: temporary while still using triangle render mesh
               vec2.add(p1, mesh[i], ep)
               vec2.add(p2, mesh[i + 1], ep)
@@ -999,15 +999,15 @@
       let dx = (held.get('left') ? -1 : 0) + (held.get('right') ? 1 : 0)
       let dy = (held.get('up') ? 1 : 0) + (held.get('down') ? -1 : 0)
       if (dx !== 0 && dy !== 0) {
-        dx *= normalized
-        dy *= normalized
+        dx = dx * normalized
+        dy = dy * normalized
       }
-      ship.pos[0] += dx * ship.movementSpeed
-      ship.pos[1] += dy * ship.movementSpeed
+      ship.pos[0] = ship.pos[0] + dx * ship.movementSpeed
+      ship.pos[1] = ship.pos[1] + dy * ship.movementSpeed
     }
     tick.standard = function (ship) {
       // ship.movementSpeed: units/s
-      ship.movementSpeed *= frameTime
+      ship.movementSpeed = ship.movementSpeed * frameTime
       ship.ticks.push(standardTick)
     }
     let rotateToMouseTick = function (ship) {
@@ -1022,7 +1022,7 @@
       ship.mesh.update()
     }
     tick.rotateToMouse = function (ship) {
-      ship.turnRate *= frameTime
+      ship.turnRate = ship.turnRate * frameTime
       ship.ticks.push(rotateToMouseTick)
     }
     let rotateToShipTick = function (entity) {
@@ -1030,7 +1030,7 @@
       entity.mesh.setRotation(Math.atan2(ship.pos[1] - entity.pos[1], ship.pos[0] - entity.pos[0]) - Math.PI * 0.5)
     }
     tick.rotateToShip = function (entity) {
-      // entity.turnRate *= frameTime
+      // entity.turnRate = entity.turnRate * frameTime
       entity.ticks.push(rotateToShipTick)
     }
     return tick
@@ -1068,7 +1068,7 @@
 
   let hitHandlers = {
     reduceAndRemove: function (bullet) {
-      this.hitpoints -= 256
+      this.hitpoints = this.hitpoints - 256
       if (this.hitpoints < 0) {
         if (this.node !== null) {
           entities.removeNode(this.node)
@@ -1105,7 +1105,7 @@
         if (!weapon.reloading && weapon.sideAmmo) {
           weapon.reloading = true
           weapon.reloadEnd = now + weapon.reloadTime
-          weapon.sideAmmo += weapon.ammunition
+          weapon.sideAmmo = weapon.sideAmmo + weapon.ammunition
           weapon.ammunition = 0
         }
       }
@@ -1113,7 +1113,7 @@
         if (now > weapon.reloadEnd) {
           weapon.reloading = false
           weapon.ammunition = Math.min(weapon.sideAmmo, weapon.magSize)
-          weapon.sideAmmo -= weapon.ammunition
+          weapon.sideAmmo = weapon.sideAmmo - weapon.ammunition
           console.log('reloaded', weapon.ammunition, weapon.sideAmmo)
         }
       }
@@ -1127,7 +1127,7 @@
   }())
   let weaponShoot = {
     shootProjectile: function (weapon) {
-      bullets.push(new weapon.projectile(weapon.projectileData, ship))
+      bullets.push(new weapon.Projectile(weapon.projectileData, ship))
     }
   }
   let weapons = {
@@ -1151,7 +1151,7 @@
         this.equip = []
         this.shoot = weaponShoot.shootProjectile
         this.projectileData = null
-        this.projectile = projectiles.Bullet
+        this.Projectile = projectiles.Bullet
         this.parent = null
         this.pos = null
 
@@ -1615,6 +1615,7 @@
       activeTick()
       resetInput()
       if (performance.now() - frameStart > maxCalcTime) {
+        startTime = startTime + (f - frame) * frameMsTime
         break
       }
     }
@@ -1639,7 +1640,7 @@
       // vec2.transformMat3(pos, parent.pos, camera)
       ctx.beginPath()
       while (i >= 3) {
-        i -= 3
+        i = i - 3
 
         vec2.add(p1, model[i], pos)
         vec2.transformMat3(p1, p1, camera)
@@ -1721,7 +1722,7 @@
     return function (point, model, parent) {
       let i = model.length
       while (i - 3 >= 0) {
-        i -= 3
+        i = i - 3
         vec2.add(a, model[i], parent.pos)
         vec2.add(b, model[i + 1], parent.pos)
         vec2.add(c, model[i + 2], parent.pos)
