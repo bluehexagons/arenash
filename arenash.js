@@ -8,7 +8,22 @@
   let ctx = canvas.getContext('2d')
   let mp = vec2.create()
   let ma = 0
-  let bindings = {
+  let map = function (o) {
+    if (!o) {
+      return new Map()
+    }
+    let keys = Object.keys(o)
+    let m = new Map()
+    for (let key of keys) {
+      if (!isNaN(key) && parseFloat(key) === parseInt(key, 10)) {
+        m.set(parseInt(key, 10), o[key])
+      } else {
+        m.set(key, o[key])
+      }
+    }
+    return m
+  }
+  let bindings = map({
     'M1': 'shoot',
     'M3': 'swap',
     87: 'up', // w
@@ -27,30 +42,30 @@
     70: 'activate', // f
     16: 'shift', // shift
     32: 'hand' // space
-  }
-  let keyNames = {
+  })
+  let keyNames = map({
     16: 'shift',
-    32: 'space'
-  }
+    32: 'space',
+    'M1': 'Mouse 1',
+    'M2': 'Mouse 2',
+    'M3': 'Mouse 3'
+  })
   let boundKeys = (function () {
-    let reversed = {}
-    let i
-    let val
-    for (i in bindings) {
-      if (bindings.hasOwnProperty(i)) {
-        val = bindings[i]
-        if (reversed.hasOwnProperty(val)) {
-          reversed[val] += '/' + (keyNames[i] || String.fromCharCode(i))
-        } else {
-          reversed[val] = keyNames[i] || String.fromCharCode(i)
-        }
+    let reversed = new Map()
+    let keys = bindings.keys()
+    for (let key of keys) {
+      let val = bindings.get(key)
+      if (reversed.has(val)) {
+        reversed.set(val, reversed.get(val) + '/' + (keyNames.get(key) || String.fromCharCode(key)))
+      } else {
+        reversed.set(val, keyNames.get(key) || String.fromCharCode(key))
       }
     }
     return reversed
   }())
-  let pressed = {}
-  let held = {}
-  let released = {}
+  let pressed = new Map()
+  let held = new Map()
+  let released = new Map()
   let undef = 'undefined'
   let framerate = 60
   let frameMsTime = 1000 / 60
@@ -350,8 +365,8 @@
     let key
     while (i--) {
       key = needsReset[i]
-      pressed[key] = false
-      released[key] = false
+      pressed.set(key, false)
+      released.set(key, false)
     }
   }
   let segIntersection2 = (function () {
@@ -427,178 +442,182 @@
     s = Date.now();i = 1000000;while (i--) { test(segIntersection, fail); test(segIntersection, success); }console.log(Date.now() - s)
     s = Date.now();i = 1000000;while (i--) { test(segIntersection2, fail); test(segIntersection2, success); }console.log(Date.now() - s)
   */
-  let LinkedList = function () {
-    let links = []
-    let start = { prev: null, next: null }
-    let last = start
-    let iter = start
-    let rm = false
-    let toArray = []
-    this.length = 0
-    this.push = function (data) {
-      let node
-      if (links.length > 0) {
-        node = links[links.length - 1]
-        node.data = data
-        links.length--
-      } else {
-        node = { prev: null, next: null, data: data }
-      }
-      last.next = node
-      node.prev = last
-      node.next = null
-      last = node
-      this.length++
-      return node
-    }
-    this.removeNode = function (node) {
-      links.push(node)
-      node.prev.next = node.next
-      if (node.next !== null) {
-        node.next.prev = node.prev
-      }
-      if (node === last) {
-        last = node.prev
-      }
-      this.length--
-    }
-    this.removeCurrent = function () {
-      if (rm) {
-        this.removeNode(iter)
-        iter = iter.prev
-      }
-    }
-    this.clear = function () {
-      let node = start
-      while (true) {
-        node = node.next
-        if (node === null) {
-          return
-        }
-        // recycle nodes because why not?
-        // never operates on start node, which is not used to store data
-        links.push(node)
-      }
-      start.next = null
+  let LinkedList = class {
+    constructor () {
+      let links = []
+      let start = { prev: null, next: null }
+      let last = start
+      let iter = start
+      let rm = false
+      let toArray = []
       this.length = 0
-    }
-    this.current = function () {
-      return iter.data
-    }
-    this.next = function () {
-      let node = iter.next
-      if (node !== null) {
-        iter = node
-        rm = true
-        return node.data
-      } else {
-        iter = start
-        rm = false
+      this.push = function (data) {
+        let node
+        if (links.length > 0) {
+          node = links[links.length - 1]
+          node.data = data
+          links.length--
+        } else {
+          node = { prev: null, next: null, data: data }
+        }
+        last.next = node
+        node.prev = last
+        node.next = null
+        last = node
+        this.length++
         return node
       }
-    }
-    this.reset = function () {
-      iter = start
-      rm = false
-    }
-    this.break = function () {
-      iter = last
-      rm = true
-    }
-    this.toArray = function () {
-      let node = start
-      toArray.length = 0
-      while (true) {
-        node = node.next
-        if (node === null) {
-          break
-        }
-        toArray.push(node.data)
-      }
-      return toArray
-    }
-    this.start = start
-  }
-  let SortingList = function () {
-    let links = []
-    let start = { next: null }
-    let iter = start
-    let toArray = []
-    this.length = 0
-    this.push = function (data) {
-      let node
-      let at = start
-      if (links.length > 0) {
-        node = links[links.length - 1]
-        node.data = data
-        links.length--
-      } else {
-        node = { next: null, data: data }
-      }
-      do {
-        if (at.next === null || at.next.data > data) {
-          node.next = at.next
-          at.next = node
-          this.length++
-          break
-        } else if (at.next.data === data) {
-          // for our purposes, don't allow duplicates
-          break
-        }
-        at = at.next
-      } while (true)
-    }
-    this.clear = function () {
-      let node = start
-      while (true) {
-        node = node.next
-        if (node === null) {
-          break
-        }
-        // recycle nodes because why not?
-        // never operates on start node, which is not used to store data
+      this.removeNode = function (node) {
         links.push(node)
+        node.prev.next = node.next
+        if (node.next !== null) {
+          node.next.prev = node.prev
+        }
+        if (node === last) {
+          last = node.prev
+        }
+        this.length--
       }
-      start.next = null
-      this.length = 0
-    }
-    this.clearNext = function () {
-      let node = iter.next
-      if (node !== null) {
-        iter = node
-        links.push(node)
-        return node.data
-      } else {
-        iter = start
+      this.removeCurrent = function () {
+        if (rm) {
+          this.removeNode(iter)
+          iter = iter.prev
+        }
+      }
+      this.clear = function () {
+        let node = start
+        while (true) {
+          node = node.next
+          if (node === null) {
+            return
+          }
+          // recycle nodes because why not?
+          // never operates on start node, which is not used to store data
+          links.push(node)
+        }
         start.next = null
         this.length = 0
-        return node
       }
-      return node && node.data
-    }
-    this.next = function () {
-      let node = iter.next
-      if (node !== null) {
-        iter = node
-        return node.data
-      } else {
-        iter = start
-        return node
+      this.current = function () {
+        return iter.data
       }
-    }
-    this.toArray = function () {
-      let node = start
-      toArray.length = 0
-      while (true) {
-        node = node.next
-        if (node === null) {
-          break
+      this.next = function () {
+        let node = iter.next
+        if (node !== null) {
+          iter = node
+          rm = true
+          return node.data
+        } else {
+          iter = start
+          rm = false
+          return node
         }
-        toArray.push(node.data)
       }
-      return toArray
+      this.reset = function () {
+        iter = start
+        rm = false
+      }
+      this.break = function () {
+        iter = last
+        rm = true
+      }
+      this.toArray = function () {
+        let node = start
+        toArray.length = 0
+        while (true) {
+          node = node.next
+          if (node === null) {
+            break
+          }
+          toArray.push(node.data)
+        }
+        return toArray
+      }
+      this.start = start
     }
-    this.start = start
+  }
+  class SortingList {
+    constructor () {
+      let links = []
+      let start = { next: null }
+      let iter = start
+      let toArray = []
+      this.length = 0
+      this.push = function (data) {
+        let node
+        let at = start
+        if (links.length > 0) {
+          node = links[links.length - 1]
+          node.data = data
+          links.length--
+        } else {
+          node = { next: null, data: data }
+        }
+        do {
+          if (at.next === null || at.next.data > data) {
+            node.next = at.next
+            at.next = node
+            this.length++
+            break
+          } else if (at.next.data === data) {
+            // for our purposes, don't allow duplicates
+            break
+          }
+          at = at.next
+        } while (true)
+      }
+      this.clear = function () {
+        let node = start
+        while (true) {
+          node = node.next
+          if (node === null) {
+            break
+          }
+          // recycle nodes because why not?
+          // never operates on start node, which is not used to store data
+          links.push(node)
+        }
+        start.next = null
+        this.length = 0
+      }
+      this.clearNext = function () {
+        let node = iter.next
+        if (node !== null) {
+          iter = node
+          links.push(node)
+          return node.data
+        } else {
+          iter = start
+          start.next = null
+          this.length = 0
+          return node
+        }
+        return node && node.data
+      }
+      this.next = function () {
+        let node = iter.next
+        if (node !== null) {
+          iter = node
+          return node.data
+        } else {
+          iter = start
+          return node
+        }
+      }
+      this.toArray = function () {
+        let node = start
+        toArray.length = 0
+        while (true) {
+          node = node.next
+          if (node === null) {
+            break
+          }
+          toArray.push(node.data)
+        }
+        return toArray
+      }
+      this.start = start
+    }
   }
   let now = Date.now()
   // entities = [],
@@ -655,484 +674,17 @@
   console.log('result should be: ', [3, 999, 1, 9000], {}, [])
   console.log(entities);console.log(removed);console.log(scheduledForRemoval.toArray())
   */
-  let equipment = (function () {
-    let tick = {}
-    tick.singleWeapon = function (ship) {
-      ship.equipment = new tick.singleWeapon.Equipment(ship)
-      ship.ticks.push(tick.singleWeapon.tick)
-    }
-    tick.singleWeapon.Equipment = (function () {
-      let equipment = {
-        equip: function (weapon) {
-          if (this.weapon) {
-            returnToHand(this.weapon.card)
-          }
-          this.weapon = weapon
-          this.active = this.weapon
-          this.weapons[0] = this.active
-          attachWeapon(weapon, this.ship, this.ship.pos, this.ship.mesh.rotation)
-        },
-        swap: function () {
-          if (this.active === this.builtin && this.weapon) {
-            this.active = this.weapon
-          } else if (this.active === this.weapon && this.builtin) {
-            this.active = this.builtin
-          }
-          this.weapons[0] = this.active
-        },
-        drop: function () {
-          if (this.builtin && this.active !== this.builtin) {
-            returnToHand(this.weapon.card)
-            this.weapon = null
-            this.active = this.builtin
-            this.weapons[0] = this.active
-          }
-        },
-        transfer: function (weapon) {
-          if (!this.weapon) {
-            this.weapon = weapon
-            this.active = this.weapon
-            attachWeapon(weapon, this.ship, this.ship.pos, this.ship.mesh.rotation)
-            return true
-          }
-          return false
-        },
-        dump: function (ship) {
-          if (this.weapon) {
-            if (!ship.equipment.transfer(this.weapon)) {
-              returnToHand(this.weapon.card)
-            }
-            this.weapon = null
-            this.active = this.builtin
-          }
-        },
-        setBuiltin: function (weapon) {
-          this.builtin = weapon
-          if (!this.active) {
-            this.active = this.builtin
-            this.weapons[0] = this.active
-            attachWeapon(weapon, this.ship, this.ship.pos, this.ship.mesh.rotation)
-          }
-        }
-      }
-      return function (ship) {
-        copyProps(equipment, this)
-        this.weapons = []
-        this.weapon = null
-        this.builtin = null
-        this.active = null
-        this.ship = ship
-      }
-    }())
-    tick.singleWeapon.tick = function (ship) {
-      ship.equipment.active && doTicks(ship.equipment.active)
-      if (pressed.swap) {
-        if (held.shift) {
-          ship.equipment.drop()
-        } else {
-          ship.equipment.swap()
-        }
-      }
-    }
-    return tick
-  }())
-  let shipTick = (function () {
-    let tick = {}
-    let normalized = 1 / Math.sqrt(2)
-    tick.standard = function (ship) {
-      // ship.movementSpeed: units/s
-      ship.movementSpeed *= frameTime
-      ship.ticks.push(tick.standard.tick)
-    }
-    tick.standard.tick = function (ship) {
-      let dx = (held.left ? -1 : 0) + (held.right ? 1 : 0)
-      let dy = (held.up ? 1 : 0) + (held.down ? -1 : 0)
-      if (dx !== 0 && dy !== 0) {
-        dx *= normalized
-        dy *= normalized
-      }
-      ship.pos[0] += dx * ship.movementSpeed
-      ship.pos[1] += dy * ship.movementSpeed
-    // console.log(ship.pos[0], ship.pos[1])
-    }
-    tick.rotateToMouse = function (ship) {
-      ship.turnRate *= frameTime
-      ship.ticks.push(tick.rotateToMouse.tick)
-    }
-    tick.rotateToMouse.tick = function (ship) {
-      // if (rotated) {
-      // mat3.rotate(ship.transform, ship.transform, -mat3.angle(ship.transform))
-      // mat3.rotate(ship.transform, ship.transform, ma)
-      // console.log('what')
-      // }
-      // mat3.rotate(ship.transform, ship.transform, ma-mat3.angle(ship.transform))
-      // mat3.rotateTo(ship.transform, ship.transform, ma)
-      ship.mesh.setRotation(ma)
-      ship.mesh.update()
-    }
-    tick.rotateToShip = function (entity) {
-      // entity.turnRate *= frameTime
-      entity.ticks.push(tick.rotateToShip.tick)
-    }
-    tick.rotateToShip.tick = function (entity) {
-      // mat3.rotateBetweenPoints(entity.transform, entity.transform, entity.pos, ship.pos)
-      entity.mesh.setRotation(Math.atan2(ship.pos[1] - entity.pos[1], ship.pos[0] - entity.pos[0]) - Math.PI * 0.5)
-    }
-    return tick
-  }())
-  let copyProps = function (from, to) {
-    let key
-    for (key in from) {
-      if (from.hasOwnProperty(key)) {
-        to[key] = from[key]
-      }
-    }
-  }
-  let makeHull = function (name) {
-    let hull
-    let model
-    let arr
-    let i
-    let point
-    // return [] // why was this here if function wasn't even used?
-    if (hulls[name]) {
-      hull = hulls[name]
-    } else {
-      // find a left-most point
-      model = models[name]
-      i = model.length
-      while (i--) {
-      }
-    }
-    arr = []
-    i = hull.length
-    arr.length = i
-    while (i--) {
-      arr[i] = [hull[i][0], hull[i][1]]
-    }
-    return arr
-  }
-  let towardAngle = function (fromRad, toRad, byRad) {
-    if (toRad < fromRad) {
-      byRad = -byRad
-    }
-    return fromRad + byRad
-  }
-  let MeshInstance = (function () {
-    let MeshInstance = function MeshInstance (modelName, scale, rotation) {
-      this.model = models[modelName]
-      this.mesh = copyModel(this.model)
-      this.scale = scale
-      this.rotation = rotation
-      this.transform = mat3.create()
-      this.stale = scale !== 1 || rotation !== 0
-    }
-    MeshInstance.prototype.setRotation = function (rotation) {
-      if (this.rotation !== rotation) {
-        this.stale = true
-        this.rotation = rotation
-      }
-    }
-    MeshInstance.prototype.setScale = function (scale) {
-      if (this.scale !== scale) {
-        this.stale = true
-        this.scale = scale
-      }
-    }
-    MeshInstance.prototype.update = function () {
-      let i, model, mesh, transform
-      if (this.stale) {
-        mat3.setTransform(this.transform, this.scale, this.rotation)
-        model = this.model
-        mesh = this.mesh
-        transform = this.transform
-        i = model.length
-        while (i--) {
-          vec2.transformMat3(mesh[i], model[i], transform)
-        }
-        this.stale = false
-      }
-    }
-    return MeshInstance
-  }())
-  let copyModel = function (model) {
-    let arr = []
-    let i = model.length
-    let o = {}
-    arr.length = i
-    while (i--) {
-      arr[i] = [model[i][0], model[i][1]]
-    }
-    return arr
-  }
-  let CollisionData = function (entity, mask) {
-    this.entity = entity
-    this.mask = mask
-    this.mesh = entity.collisionMesh || entity.mesh.mesh
-    this.node = colliders.push(this)
-  }
-  let hitHandlers = {
-    reduceAndRemove: function (bullet) {
-      this.hitpoints -= 256
-      if (this.hitpoints < 0) {
-        if (this.node !== null) {
-          entities.removeNode(this.node)
-          colliders.removeNode(this.collider.node)
-        }
-      }
-    }
-  }
-  let ships = {
-    Dream: function (data) {
-      data = data || {}
-      this.modelName = 'dream'
-      this.movementSpeed = 1000
-      this.scale = 115
-      this.turnRate = Math.PI * 0.1
-      this.hitpoints = 255
-      this.rotation = 0
-      this.collisionMasks = collisionMasks.player
-      copyProps(data, this)
-      this.ticks = []
-      this.pos = vec2.create()
-      this.mesh = new MeshInstance(this.modelName, this.scale, this.rotation)
-      if (this.weapon) {
-        (data.equipment || equipment.singleWeapon)(this)
-        this.equipment.setBuiltin(makeWeapon(this.weapon))
-      }
-      (data.movement || shipTick.standard)(this)
-      ;(data.rotate || shipTick.rotateToMouse)(this)
-      this.card = null
-      this.collider = new CollisionData(this, this.collisionMasks)
-      this.hitBy = hitHandlers.reduceAndRemove
-    // doFor(this.weapon, this.weapon.equip)
-    },
-    Bears: function (data) {
-      data = data || {}
-      this.modelName = 'bears'
-      this.movementSpeed = 1300
-      this.scale = 75
-      this.turnRate = Math.PI * 0.1
-      this.hitpoints = 255
-      this.rotation = 0
-      this.collisionMasks = collisionMasks.player
-      copyProps(data, this)
-      this.ticks = []
-      this.pos = vec2.create()
-      this.mesh = new MeshInstance(this.modelName, this.scale, this.rotation)
-      if (this.weapon) {
-        (data.equipment || equipment.singleWeapon)(this)
-        this.equipment.setBuiltin(makeWeapon(this.weapon))
-      }
-      (data.movement || shipTick.standard)(this)
-      ;(data.rotate || shipTick.rotateToMouse)(this)
-      this.card = null
-      this.collider = new CollisionData(this, this.collisionMasks)
-      this.hitBy = hitHandlers.reduceAndRemove
-    // doFor(this.weapon, this.weapon.equip)
-    },
-    Smothers: function (data) {
-      data = data || {}
-      this.modelName = 'smothers'
-      this.movementSpeed = 1500
-      this.scale = 100
-      this.turnRate = Math.PI * 0.1
-      this.hitpoints = 255
-      this.rotation = 0
-      this.collisionMasks = collisionMasks.player
-      copyProps(data, this)
-      this.ticks = []
-      this.pos = vec2.create()
-      this.mesh = new MeshInstance(this.modelName, this.scale, this.rotation)
-      if (this.weapon) {
-        (data.equipment || equipment.singleWeapon)(this)
-        this.equipment.setBuiltin(makeWeapon(this.weapon))
-      }
-      (data.movement || shipTick.standard)(this)
-      ;(data.rotate || shipTick.rotateToMouse)(this)
-      this.card = null
-      this.collider = new CollisionData(this, this.collisionMasks)
-      this.hitBy = hitHandlers.reduceAndRemove
-    // doFor(this.weapon, this.weapon.equip)
-    },
-    Shipshipship: function (data) {
-      data = data || {}
-      this.modelName = 'shipshipship'
-      this.movementSpeed = 1100
-      this.scale = 125
-      this.turnRate = Math.PI * 0.1
-      this.hitpoints = 255
-      this.rotation = 0
-      this.collisionMasks = collisionMasks.player
-      copyProps(data, this)
-      this.ticks = []
-      this.pos = vec2.create()
-      this.mesh = new MeshInstance(this.modelName, this.scale, this.rotation)
-      if (this.weapon) {
-        (data.equipment || equipment.singleWeapon)(this)
-        this.equipment.setBuiltin(makeWeapon(this.weapon))
-      }
-      (data.movement || shipTick.standard)(this)
-      ;(data.rotate || shipTick.rotateToMouse)(this)
-      this.card = null
-      this.collider = new CollisionData(this, this.collisionMasks)
-      this.hitBy = hitHandlers.reduceAndRemove
-    // doFor(this.weapon, this.weapon.equip)
-    },
-    Wingy: function (data) {
-      data = data || {}
-      this.modelName = 'wingy'
-      this.movementSpeed = 1100
-      this.scale = 115
-      this.turnRate = Math.PI * 0.1
-      this.hitpoints = 255
-      this.rotation = 0
-      this.collisionMasks = collisionMasks.player
-      copyProps(data, this)
-      this.ticks = []
-      this.pos = vec2.create()
-      this.mesh = new MeshInstance(this.modelName, this.scale, this.rotation)
-      if (this.weapon) {
-        (data.equipment || equipment.singleWeapon)(this)
-        this.equipment.setBuiltin(makeWeapon(this.weapon))
-      }
-      (data.movement || shipTick.standard)(this)
-      ;(data.rotate || shipTick.rotateToMouse)(this)
-      this.card = null
-      this.collider = new CollisionData(this, this.collisionMasks)
-      this.hitBy = hitHandlers.reduceAndRemove
-    // doFor(this.weapon, this.weapon.equip)
-    },
-    Ratarolland: function (data) {
-      data = data || {}
-      this.modelName = 'ratarolland'
-      this.movementSpeed = 1100
-      this.scale = 105
-      this.turnRate = Math.PI * 0.1
-      this.hitpoints = 255
-      this.rotation = 0
-      this.collisionMasks = collisionMasks.player
-      copyProps(data, this)
-      this.ticks = []
-      this.pos = vec2.create()
-      this.mesh = new MeshInstance(this.modelName, this.scale, this.rotation)
-      if (this.weapon) {
-        (data.equipment || equipment.singleWeapon)(this)
-        this.equipment.setBuiltin(makeWeapon(this.weapon))
-      }
-      (data.movement || shipTick.standard)(this)
-      ;(data.rotate || shipTick.rotateToMouse)(this)
-      this.card = null
-      this.collider = new CollisionData(this, this.collisionMasks)
-      this.hitBy = hitHandlers.reduceAndRemove
-    // doFor(this.weapon, this.weapon.equip)
-    }
-  }
-  let makeShip = function (data) {
-    return new ships[data.kind](data)
-  }
-  let weaponTick = (function () {
-    let tick = {}
-    tick.auto = function (weapon) {
-      weapon.nextFire = 0
-      weapon.fireRate = weapon.fireRate || 0
-      weapon.ticks.push(tick.auto.tick)
-    }
-    tick.auto.tick = function (weapon) {
-      if (held.shoot) {
-        if (now >= weapon.nextFire) {
-          weapon.nextFire = now + weapon.fireRate
-          if (weapon.ammunition) {
-            weapon.shoot(weapon)
-          }
-          if (weapon.ammunition > 0) {
-            weapon.ammunition--
-          }
-        }
-      }
-    }
-    tick.rotateWithShip = function (weapon) {
-      // weapon.equip.push(tick.rotateWithShip.equip)
-    }
-    tick.rotateWithShip.equip = function (weapon) {
-      // mat3.copy(weapon.transform, weapon.ship.transform)
-    }
-    tick.reload = function (weapon) {
-      weapon.reloading = false
-      weapon.reloadEnd = 0
-      weapon.ticks.push(tick.reload.tick)
-    }
-    tick.reload.tick = function (weapon) {
-      if (pressed.reload) {
-        if (!weapon.reloading && weapon.sideAmmo) {
-          weapon.reloading = true
-          weapon.reloadEnd = now + weapon.reloadTime
-          weapon.sideAmmo += weapon.ammunition
-          weapon.ammunition = 0
-        }
-      }
-      if (weapon.reloading) {
-        if (now > weapon.reloadEnd) {
-          weapon.reloading = false
-          weapon.ammunition = Math.min(weapon.sideAmmo, weapon.magSize)
-          weapon.sideAmmo -= weapon.ammunition
-          console.log('reloaded', weapon.ammunition, weapon.sideAmmo)
-        }
-      }
-    }
-    return tick
-  }())
-  let weaponShoot = {
-    shootProjectile: function (weapon) {
-      bullets.push(new weapon.projectile(weapon.projectileData, ship))
-    }
-  }
-  let weapons = {
-    Pewgun: function (data) {
-      data = data || {}
-      this.scale = 50
-      this.rotation = 0
-      this.turnRate = Math.PI * 0.2
-      this.modelName = 'weapon_001'
-      this.ammunition = -1
-      this.sideAmmo = -1
-      this.magSize = -1
-      this.reloadTime = 2000
-      copyProps(data, this)
-      if (this.magSize === -1) {
-        this.magSize = this.ammunition
-      }
-
-      this.ticks = []
-      this.equip = []
-      ;(data.tick || weaponTick.auto)(this)
-      ;(data.rotate || shipTick.rotateToMouse)(this)
-      if (this.sideAmmo >= 0) {
-        weaponTick.reload(this)
-      }
-      this.shoot = data.shoot || weaponShoot.shootProjectile
-      this.projectile = projectiles.Bullet
-      this.projectileData = this.projectileData || { speed: 4000, variance: 1000, spread: Math.PI * 0.1, lifetime: 500 }
-      this.projectileData.mask = collisionMasks.enemy
-      this.parent = null
-      this.pos = null
-      this.mesh = new MeshInstance(this.modelName, this.scale, this.rotation)
-      this.mesh.update()
-    }
+  let hand = []
+  let discarded = []
+  let ship = null
+  let lastPlayedIndex = null
+  let returnToHand = function (card) {
+    hand.push(card)
   }
   let attachWeapon = function (weapon, parent, position, rotation) {
     weapon.parent = parent
     weapon.pos = position
     weapon.mesh.setRotation(rotation)
-  }
-  let makeWeapon = function (data, parent, position, rotation) {
-    let weapon = new weapons[data.kind](data)
-    if (parent) {
-      weapon.parent = parent
-      weapon.pos = position
-      weapon.mesh.setRotation(rotation)
-    }
-    return weapon
   }
   let behaviors = {
     moveForward: function (entity) {
@@ -1158,17 +710,23 @@
   }
   let effects = (function () {
     let effects = {}
-    effects.Cursor = function () {
-      // this.parent = parent
-      this.parent = undefined
-      this.pos = vec2.create()
-      this.transform = mat3.create()
-      this.angle = Math.PI * 0.25
-      mat3.rotate(this.transform, this.transform, this.angle)
-      mat3.scale(this.transform, this.transform, [30, 30])
+    effects.Cursor = class {
+      constructor () {
+        // this.parent = parent
+        this.parent = undefined
+        this.pos = vec2.create()
+        this.angle = Math.PI * 0.25
+
+        let transform = mat3.create()
+        mat3.rotate(transform, transform, Math.PI * 0.25)
+        mat3.scale(transform, transform, [30, 30])
+
+        this.transform = transform
+
+        this.model = models.triangle
+        this.ticks = [particleBehaviors.putOnMouse]
+      }
     }
-    effects.Cursor.prototype.ticks = [particleBehaviors.putOnMouse]
-    effects.Cursor.prototype.model = models.triangle
     return effects
   }())
   // let collisionHistory = []
@@ -1227,27 +785,525 @@
       }
     }())
   }
+  let copyModel = function (model) {
+    let arr = []
+    let i = model.length
+    let o = {}
+    arr.length = i
+    while (i--) {
+      arr[i] = [model[i][0], model[i][1]]
+    }
+    return arr
+  }
+  let MeshInstance = class {
+    constructor (modelName, scale, rotation) {
+      this.model = models[modelName]
+      this.mesh = copyModel(models[modelName])
+      this.scale = scale
+      this.rotation = rotation
+      this.transform = mat3.create()
+      this.stale = scale !== 1 || rotation !== 0
+    }
+    setRotation (rotation) {
+      if (this.rotation !== rotation) {
+        this.stale = true
+        this.rotation = rotation
+      }
+    }
+    setScale (scale) {
+      if (this.scale !== scale) {
+        this.stale = true
+        this.scale = scale
+      }
+    }
+    update () {
+      let i, model, mesh, transform
+      if (this.stale) {
+        mat3.setTransform(this.transform, this.scale, this.rotation)
+        model = this.model
+        mesh = this.mesh
+        transform = this.transform
+        i = model.length
+        while (i--) {
+          vec2.transformMat3(mesh[i], model[i], transform)
+        }
+        this.stale = false
+      }
+    }
+  }
+  let CollisionData = class {
+    constructor (entity, mask) {
+      this.entity = entity
+      this.mask = mask
+      this.mesh = entity.collisionMesh || entity.mesh.mesh
+      this.node = -1
+    }
+    get active () {
+      return this.node !== -1
+    }
+    set active (val) {
+      if (val && this.node === -1) {
+        this.node = colliders.push(this)
+      } else if (!val && this.node !== -1) {
+        colliders.removeNode(this.node)
+        this.node = -1
+      }
+      return val
+    }
+  }
   let projectiles = (function () {
     let projectiles = {}
-    projectiles.Bullet = function (data, parent) {
-      let speedVariance = Math.random() * 2 - 1
-      let scale = 30
-      let rotation = parent.mesh.rotation + ((Math.random() * 2 - 1) * data.spread)
-      let speed = (data.speed + (speedVariance * data.variance)) * frameTime
-      // this.killOn = now + Math.abs(speedVariance * data.lifetime)
-      this.killOn = now + data.lifetime
-      this.mask = data.mask
-      this.pos = vec2.clone(parent.pos)
-      this.lastPos = vec2.clone(this.pos)
-      this.delta = vec2.fromValues(-Math.sin(rotation) * speed, Math.cos(rotation) * speed)
-      this.collision = bulletCollisions.line
-      this.mesh = new MeshInstance(this.modelName, scale, rotation)
-      this.mesh.update()
+    projectiles.Bullet = class {
+      constructor (data, parent) {
+        let speedVariance = Math.random() * 2 - 1
+        let scale = 30
+        let rotation = parent.mesh.rotation + ((Math.random() * 2 - 1) * data.spread)
+        let speed = (data.speed + (speedVariance * data.variance)) * frameTime
+        let modelName = 'triangle'
+        this.ticks = [behaviors.moveForward, behaviors.lifetime]
+        this.modelName = modelName
+        // this.killOn = now + Math.abs(speedVariance * data.lifetime)
+        this.killOn = now + data.lifetime
+        this.mask = data.mask
+        this.pos = vec2.clone(parent.pos)
+        this.lastPos = vec2.clone(parent.pos)
+        this.delta = vec2.fromValues(-Math.sin(rotation) * speed, Math.cos(rotation) * speed)
+        this.collision = bulletCollisions.line
+        let mesh = new MeshInstance(modelName, scale, rotation)
+        mesh.update()
+        this.mesh = mesh
+      }
     }
-    projectiles.Bullet.prototype.ticks = [behaviors.moveForward, behaviors.lifetime]
-    projectiles.Bullet.prototype.modelName = 'triangle'
     return projectiles
   }())
+
+  let copyProps = function (from, to) {
+    let keys = Object.keys(from)
+    for (let key of keys) {
+      to[key] = from[key]
+    }
+  }
+  let mapToObj = function (from, to) {
+    let keys = from.keys()
+    for (let key of keys) {
+      if (to.hasOwnProperty(key)) {
+        to[key] = from.get(key)
+      } else {
+        console.log('Tried to copy data property ' + key + ' to object from map')
+      }
+    }
+  }
+  let doTicks = function (thing) {
+    let i
+    let l = thing.ticks.length
+    for (i = 0; i < l; i++) {
+      thing.ticks[i](thing)
+    }
+  }
+  let doFor = function (thing, array) {
+    let i
+    let l = array.length
+    for (i = 0; i < l; i++) {
+      array[i](thing)
+    }
+  }
+  // TODO: Redesign these systems
+  let traits = (function () {
+    let traits = {
+      singleWeapon: null
+    }
+
+    let swTick = (ship) => {
+      ship.equipment.active && doTicks(ship.equipment.active)
+      if (pressed.get('swap')) {
+        if (held.get('shift')) {
+          ship.equipment.drop()
+        } else {
+          ship.equipment.swap()
+        }
+      }
+    }
+    let SingleWeapon = class {
+      constructor (ship) {
+        this.weapons = []
+        this.weapon = null
+        this.builtin = null
+        this.active = null
+        this.ship = ship
+        ship.ticks.push(swTick)
+      }
+      equip (weapon) {
+        if (this.weapon) {
+          returnToHand(this.weapon.card)
+        }
+        this.weapon = weapon
+        this.active = this.weapon
+        this.weapons[0] = this.active
+        attachWeapon(weapon, this.ship, this.ship.pos, this.ship.mesh.rotation)
+      }
+      swap () {
+        if (this.active === this.builtin && this.weapon) {
+          this.active = this.weapon
+        } else if (this.active === this.weapon && this.builtin) {
+          this.active = this.builtin
+        }
+        this.weapons[0] = this.active
+      }
+      drop () {
+        if (this.builtin && this.active !== this.builtin) {
+          returnToHand(this.weapon.card)
+          this.weapon = null
+          this.active = this.builtin
+          this.weapons[0] = this.active
+        }
+      }
+      transfer (weapon) {
+        if (!this.weapon) {
+          this.weapon = weapon
+          this.active = this.weapon
+          attachWeapon(weapon, this.ship, this.ship.pos, this.ship.mesh.rotation)
+          return true
+        }
+        return false
+      }
+      dump (ship) {
+        if (this.weapon) {
+          if (!ship.equipment.transfer(this.weapon)) {
+            returnToHand(this.weapon.card)
+          }
+          this.weapon = null
+          this.active = this.builtin
+        }
+      }
+      setBuiltin (weapon) {
+        this.builtin = weapon
+        if (!this.active) {
+          this.active = this.builtin
+          this.weapons[0] = this.active
+          attachWeapon(weapon, this.ship, this.ship.pos, this.ship.mesh.rotation)
+        }
+      }
+    }
+    traits.singleWeapon = function (ship) {
+      ship.equipment = new SingleWeapon(ship)
+    }
+    return traits
+  }())
+  let shipTick = (function () {
+    let tick = {
+      standard: null,
+      rotateToMouse: null
+    }
+    let normalized = 1 / Math.sqrt(2)
+    let standardTick = function (ship) {
+      let dx = (held.get('left') ? -1 : 0) + (held.get('right') ? 1 : 0)
+      let dy = (held.get('up') ? 1 : 0) + (held.get('down') ? -1 : 0)
+      if (dx !== 0 && dy !== 0) {
+        dx *= normalized
+        dy *= normalized
+      }
+      ship.pos[0] += dx * ship.movementSpeed
+      ship.pos[1] += dy * ship.movementSpeed
+    }
+    tick.standard = function (ship) {
+      // ship.movementSpeed: units/s
+      ship.movementSpeed *= frameTime
+      ship.ticks.push(standardTick)
+    }
+    let rotateToMouseTick = function (ship) {
+      // if (rotated) {
+      // mat3.rotate(ship.transform, ship.transform, -mat3.angle(ship.transform))
+      // mat3.rotate(ship.transform, ship.transform, ma)
+      // console.log('what')
+      // }
+      // mat3.rotate(ship.transform, ship.transform, ma-mat3.angle(ship.transform))
+      // mat3.rotateTo(ship.transform, ship.transform, ma)
+      ship.mesh.setRotation(ma)
+      ship.mesh.update()
+    }
+    tick.rotateToMouse = function (ship) {
+      ship.turnRate *= frameTime
+      ship.ticks.push(rotateToMouseTick)
+    }
+    let rotateToShipTick = function (entity) {
+      // mat3.rotateBetweenPoints(entity.transform, entity.transform, entity.pos, ship.pos)
+      entity.mesh.setRotation(Math.atan2(ship.pos[1] - entity.pos[1], ship.pos[0] - entity.pos[0]) - Math.PI * 0.5)
+    }
+    tick.rotateToShip = function (entity) {
+      // entity.turnRate *= frameTime
+      entity.ticks.push(rotateToShipTick)
+    }
+    return tick
+  }())
+  let makeHull = function (name) {
+    let hull
+    let model
+    let arr
+    let i
+    let point
+    // return [] // why was this here if function wasn't even used?
+    if (hulls[name]) {
+      hull = hulls[name]
+    } else {
+      // find a left-most point
+      model = models[name]
+      i = model.length
+      while (i--) {
+      }
+    }
+    arr = []
+    i = hull.length
+    arr.length = i
+    while (i--) {
+      arr[i] = [hull[i][0], hull[i][1]]
+    }
+    return arr
+  }
+  let towardAngle = function (fromRad, toRad, byRad) {
+    if (toRad < fromRad) {
+      byRad = -byRad
+    }
+    return fromRad + byRad
+  }
+
+  let hitHandlers = {
+    reduceAndRemove: function (bullet) {
+      this.hitpoints -= 256
+      if (this.hitpoints < 0) {
+        if (this.node !== null) {
+          entities.removeNode(this.node)
+          colliders.removeNode(this.collider.node)
+        }
+      }
+    }
+  }
+  let weaponTick = (function () {
+    let tick = {
+      auto: null,
+      reload: null
+    }
+    let autoTick = function (weapon) {
+      if (held.get('shoot')) {
+        if (now >= weapon.nextFire) {
+          weapon.nextFire = now + weapon.fireRate
+          if (weapon.ammunition) {
+            weapon.shoot(weapon)
+          }
+          if (weapon.ammunition > 0) {
+            weapon.ammunition--
+          }
+        }
+      }
+    }
+    tick.auto = function (weapon) {
+      weapon.nextFire = 0
+      weapon.fireRate = weapon.fireRate || 0
+      weapon.ticks.push(autoTick)
+    }
+    let reloadTick = function (weapon) {
+      if (pressed.get('reload')) {
+        if (!weapon.reloading && weapon.sideAmmo) {
+          weapon.reloading = true
+          weapon.reloadEnd = now + weapon.reloadTime
+          weapon.sideAmmo += weapon.ammunition
+          weapon.ammunition = 0
+        }
+      }
+      if (weapon.reloading) {
+        if (now > weapon.reloadEnd) {
+          weapon.reloading = false
+          weapon.ammunition = Math.min(weapon.sideAmmo, weapon.magSize)
+          weapon.sideAmmo -= weapon.ammunition
+          console.log('reloaded', weapon.ammunition, weapon.sideAmmo)
+        }
+      }
+    }
+    tick.reload = function (weapon) {
+      weapon.reloading = false
+      weapon.reloadEnd = 0
+      weapon.ticks.push(reloadTick)
+    }
+    return tick
+  }())
+  let weaponShoot = {
+    shootProjectile: function (weapon) {
+      bullets.push(new weapon.projectile(weapon.projectileData, ship))
+    }
+  }
+  let weapons = {
+    Pewgun: class {
+      constructor (data) {
+        data = data || {}
+        this.data = map(data)
+
+        this.scale = 50
+        this.rotation = 0
+        this.turnRate = Math.PI * 0.2
+        this.modelName = 'weapon_001'
+        this.ammunition = -1
+        this.sideAmmo = -1
+        this.magSize = -1
+        this.nextFire = 0
+        this.fireRate = 0
+        this.reloadTime = 2000
+
+        this.ticks = []
+        this.equip = []
+        this.shoot = weaponShoot.shootProjectile
+        this.projectileData = null
+        this.projectile = projectiles.Bullet
+        this.parent = null
+        this.pos = null
+
+        this.mesh = null
+      }
+      init () {
+        mapToObj(this.data, this)
+        if (this.magSize === -1) {
+          this.magSize = this.ammunition
+        }
+        ;(this.data.get('tick') || weaponTick.auto)(this)
+        ;(this.data.get('rotate') || shipTick.rotateToMouse)(this)
+        if (this.sideAmmo >= 0) {
+          weaponTick.reload(this)
+        }
+        this.projectileData = this.projectileData || { speed: 4000, variance: 1000, spread: Math.PI * 0.1, lifetime: 500, mask: 0 }
+        this.projectileData.mask = collisionMasks.enemy
+        this.mesh = new MeshInstance(this.modelName, this.scale, this.rotation)
+        this.mesh.update()
+      }
+    }
+  }
+  let makeWeapon = function (data, parent, position, rotation) {
+    let weapon = new weapons[data.kind](data)
+    if (parent) {
+      weapon.parent = parent
+      weapon.pos = position
+      weapon.mesh.setRotation(rotation)
+    }
+    weapon.init()
+    return weapon
+  }
+  let Ship = class {
+    constructor (data) {
+      this.data = map(data)
+
+      this.modelName = ''
+      this.scale = 0
+      this.rotation = 0
+      this.mesh = null
+
+      this.collisionMesh = null
+      this.collisionMasks = collisionMasks.player
+      this.hitBy = hitHandlers.reduceAndRemove
+
+      this.movementSpeed = 0
+      this.turnRate = 0
+      this.hitpoints = 0
+      this.pos = vec2.create()
+      this.weapon = null
+      this.card = null
+      this.ticks = []
+    }
+    init () {
+      mapToObj(this.data, this)
+      this.maxHitpoints = this.hitpoints
+      this.mesh = new MeshInstance(this.modelName, this.scale, this.rotation)
+      if (this.weapon) {
+        (this.data.get('equipment') || traits.singleWeapon)(this)
+        this.equipment.setBuiltin(makeWeapon(this.weapon, null, null, null))
+      }
+      ;(this.data.get('movement') || shipTick.standard)(this)
+      ;(this.data.get('rotate') || shipTick.rotateToMouse)(this)
+      this.collider = new CollisionData(this, this.collisionMasks)
+      this.collider.active = true
+    }
+  }
+  let ships = {
+    Dream: class extends Ship {
+      constructor (data) {
+        super(data)
+        this.modelName = 'dream'
+        this.scale = 115
+        this.movementSpeed = 1000
+        this.turnRate = Math.PI * 0.1
+        this.hitpoints = 255
+        this.collisionMasks = collisionMasks.player
+        this.hitBy = hitHandlers.reduceAndRemove
+        // doFor(this.weapon, this.weapon.equip)
+      }
+    },
+    Bears: class extends Ship {
+      constructor (data) {
+        super(data)
+        this.modelName = 'bears'
+        this.scale = 75
+        this.movementSpeed = 1300
+        this.turnRate = Math.PI * 0.1
+        this.hitpoints = 255
+        this.collisionMasks = collisionMasks.player
+        this.hitBy = hitHandlers.reduceAndRemove
+        // doFor(this.weapon, this.weapon.equip)
+      }
+    },
+    Smothers: class extends Ship {
+      constructor (data) {
+        super(data)
+        this.modelName = 'smothers'
+        this.scale = 100
+        this.movementSpeed = 1500
+        this.turnRate = Math.PI * 0.1
+        this.hitpoints = 255
+        this.collisionMasks = collisionMasks.player
+        this.hitBy = hitHandlers.reduceAndRemove
+        // doFor(this.weapon, this.weapon.equip)
+      }
+    },
+    Shipshipship: class extends Ship {
+      constructor (data) {
+        super(data)
+        this.modelName = 'shipshipship'
+        this.scale = 125
+        this.movementSpeed = 1100
+        this.turnRate = Math.PI * 0.1
+        this.hitpoints = 255
+        this.collisionMasks = collisionMasks.player
+        this.hitBy = hitHandlers.reduceAndRemove
+        // doFor(this.weapon, this.weapon.equip)
+      }
+    },
+    Wingy: class extends Ship {
+      constructor (data) {
+        super(data)
+        this.modelName = 'wingy'
+        this.scale = 115
+        this.movementSpeed = 1100
+        this.turnRate = Math.PI * 0.1
+        this.hitpoints = 255
+        this.collisionMasks = collisionMasks.player
+        this.hitBy = hitHandlers.reduceAndRemove
+        // doFor(this.weapon, this.weapon.equip)
+      }
+    },
+    Ratarolland: class extends Ship {
+      constructor (data) {
+        super(data)
+        this.modelName = 'ratarolland'
+        this.scale = 105
+        this.movementSpeed = 1100
+        this.turnRate = Math.PI * 0.1
+        this.hitpoints = 255
+        this.collisionMasks = collisionMasks.player
+        this.hitBy = hitHandlers.reduceAndRemove
+        // doFor(this.weapon, this.weapon.equip)
+      }
+    }
+  }
+  let makeShip = function (data) {
+    let ship = new ships[data.kind](data)
+    ship.init()
+    return ship
+  }
   let cards = [
     {
       name: 'Bears',
@@ -1377,6 +1433,7 @@
         if (Math.random() < chance) {
           console.log('spawning')
           spawnShip = new ShipType(data)
+          spawnShip.init()
           spawnShip.pos[0] = ship.pos[0] + (Math.random() - 0.5) * 2000
           spawnShip.pos[1] = ship.pos[1] + (Math.random() - 0.5) * 2000
           spawnShip.node = entities.push(spawnShip)
@@ -1391,17 +1448,10 @@
       })
     }
   }())
-  let hand = []
-  let discarded = []
-  let ship = null
-  let lastPlayedIndex = null
-  let returnToHand = function (card) {
-    hand.push(card)
-  }
   let checkForPlayedCard = function () {
     let i = hand.length
     while (i--) {
-      if (pressed[i]) {
+      if (pressed.get(i)) {
         lastPlayedIndex = i
         return hand[i]
       }
@@ -1410,13 +1460,13 @@
   }
   let buildCard = function (card) {
     let cardClone
-    if (card.ship || card.weapon || card.clone) {
+    if (card.hasOwnProperty('ship') || card.hasOwnProperty('weapon') || card.hasOwnProperty('clone')) {
       cardClone = {}
       copyProps(card, cardClone)
-      if (cardClone.ship) {
+      if (cardClone.hasOwnProperty('ship')) {
         cardClone.ship = makeShip(cardClone.ship)
       } else if (cardClone.weapon) {
-        cardClone.weapon = makeWeapon(cardClone.weapon)
+        cardClone.weapon = makeWeapon(cardClone.weapon, null, null, null)
         cardClone.weapon.card = cardClone
       }
       return cardClone
@@ -1425,7 +1475,7 @@
   }
   let playCard = function (card) {
     let oldShip
-    if (card.ship) {
+    if (card.hasOwnProperty('ship')) {
       oldShip = ship
       ship = card.ship
       if (card.selfRemoving) {
@@ -1440,7 +1490,7 @@
           oldShip.equipment.dump(ship)
         }
         if (oldShip.card) {
-          if (card.uses) {
+          if (card.hasOwnProperty('uses')) {
             hand.push(oldShip.card)
           } else {
             hand[lastPlayedIndex] = oldShip.card
@@ -1448,52 +1498,25 @@
         }
       } else {
         vec2.set(ship.pos, 0, 0)
-        if (!card.uses) {
+        if (!card.hasOwnProperty('uses')) {
           hand.splice(lastPlayedIndex, 1)[0]
         }
       }
-    } else if (card.weapon) {
+    } else if (card.hasOwnProperty('weapon')) {
       ship && ship.equipment.equip(card.weapon)
-      if (!card.uses) {
+      if (!card.hasOwnProperty('uses')) {
         hand.splice(lastPlayedIndex, 1)[0]
       }
     }
-    if (!card.uses && !card.selfRemoving) {
+    if ((!card.hasOwnProperty('uses') || card.uses === 0) && !card.hasOwnProperty('selfRemoving')) {
       discarded.push(card)
       hand.splice(lastPlayedIndex, 1)[0]
-    } else if (card.uses) {
+    } else if (card.hasOwnProperty('uses')) {
       card.uses--
     } else {
     }
   }
-  let doTicks = function (thing) {
-    let i
-    let l = thing.ticks.length
-    for (i = 0; i < l; i++) {
-      thing.ticks[i](thing)
-    }
-  }
-  let doFor = function (thing, array) {
-    let i
-    let l = array.length
-    for (i = 0; i < l; i++) {
-      array[i](thing)
-    }
-  }
-  let shipWaiting = function () {
-    let played = checkForPlayedCard()
-    if (played !== null) {
-      if (played.ship) {
-        // while waiting for a ship to be played, only let ships get played
-        activeTick = arena
-        console.log('played a card')
-        playCard(played, lastPlayedIndex)
-        spawners.push(spawnTicks.randomBears)
-      }
-    }
-  }
-  // let temp = vec2.create()
-  // let rotated = false
+  let activeTick = null
   let arena = function () {
     let newMA
     let entity
@@ -1528,6 +1551,7 @@
         break
       }
       doTicks(entity)
+      if (!entity.mesh) console.log(entity)
       entity.mesh.update()
     }
     while (true) {
@@ -1545,7 +1569,25 @@
       doTicks(entity)
     }
   }
-  let activeTick = shipWaiting
+  let shipWaiting = function () {
+    let played = checkForPlayedCard()
+    if (played !== null) {
+      if (played.hasOwnProperty('ship')) {
+        // while waiting for a ship to be played, only let ships get played
+        activeTick = arena
+        console.log('played a card')
+        playCard(played, lastPlayedIndex)
+        spawners.push(spawnTicks.randomBears)
+      }
+    }
+  }
+  // let temp = vec2.create()
+  // let rotated = false
+  activeTick = shipWaiting
+
+  let camera = mat3.create()
+  let icamera = mat3.create()
+
   let pan = (function () {
     // let v = vec2.create()
     return function (delta) {
@@ -1587,8 +1629,6 @@
       }
     } */
   }
-  let camera = mat3.create()
-  let icamera = mat3.create()
   let render = (function () {
     let p1 = vec2.create()
     let p2 = vec2.create()
@@ -1647,25 +1687,6 @@
       }
     }
   }())
-  let pointCollide = (function () {
-    let a = vec2.create()
-    let b = vec2.create()
-    let c = vec2.create()
-    return function (point, model, parent) {
-      let i = model.length
-      while (i - 3 >= 0) {
-        i -= 3
-        vec2.add(a, model[i], parent.pos)
-        vec2.add(b, model[i + 1], parent.pos)
-        vec2.add(c, model[i + 2], parent.pos)
-
-        if (inTri(point, a, b, c)) {
-          return true
-        }
-      }
-      return false
-    }
-  }())
   let inTri = (function () {
     let v0 = vec2.create()
     let v1 = vec2.create()
@@ -1693,7 +1714,30 @@
       return (u >= 0) && (v >= 0) && (u + v < 1)
     }
   }())
-  let renderTick = function () {
+  let pointCollide = (function () {
+    let a = vec2.create()
+    let b = vec2.create()
+    let c = vec2.create()
+    return function (point, model, parent) {
+      let i = model.length
+      while (i - 3 >= 0) {
+        i -= 3
+        vec2.add(a, model[i], parent.pos)
+        vec2.add(b, model[i + 1], parent.pos)
+        vec2.add(c, model[i + 2], parent.pos)
+
+        if (inTri(point, a, b, c)) {
+          return true
+        }
+      }
+      return false
+    }
+  }())
+
+  let width = 0
+  let height = 0
+  let renderTick
+  renderTick = function () {
     let entity
     let i
     requestAnimationFrame(renderTick)
@@ -1756,7 +1800,7 @@
     ctx.fillStyle = 'white'
     i = hand.length
     while (i--) {
-      ctx.fillText(boundKeys[i] + ': ' + hand[i].name, 75 + 125 * i, height - 20, 100)
+      ctx.fillText(boundKeys.get(i) + ': ' + hand[i].name, 75 + 125 * i, height - 20, 100)
     }
     ctx.restore()
   }
@@ -1770,8 +1814,6 @@
     ctx.font = '20pt Arial'
     ctx.lineWidth = 1 / 3
   }
-  let width = 0
-  let height = 0
   window.getShip = function () { return ship }
   document.body.style.margin = '0px'
   canvas.style.width = '100%'
@@ -1785,19 +1827,20 @@
     e.preventDefault()
   }, false)
   canvas.addEventListener('mousedown', function (e) {
-    let name = bindings[mouseNames[e.button]]
-    if (typeof name !== undef && !held[name]) {
-      pressed[name] = true
-      held[name] = true
+    let name = bindings.get(mouseNames[e.button])
+    if (typeof name !== undef && !held.get(name)) {
+      pressed.set(name, true)
+      held.set(name, true)
       needsReset.push(name)
     }
     e.preventDefault()
   }, false)
   canvas.addEventListener('mouseup', function (e) {
-    let name = bindings[mouseNames[e.button]]
+    let name = bindings.get(mouseNames[e.button])
     if (typeof name !== undef) {
-      pressed[name] = false
-      held[name] = false
+      pressed.set(name, false)
+      held.set(name, false)
+      released.set(name, true)
       needsReset.push(name)
     }
     e.preventDefault()
@@ -1806,18 +1849,18 @@
     e.preventDefault()
   }, false)
   window.addEventListener('keydown', function (e) {
-    let name = bindings[e.keyCode]
-    if (typeof name !== undef && !held[name]) {
-      pressed[name] = true
-      held[name] = true
+    let name = bindings.get(e.keyCode)
+    if (typeof name !== undef && !held.get(name)) {
+      pressed.set(name, true)
+      held.set(name, true)
       needsReset.push(name)
     }
   }, false)
   window.addEventListener('keyup', function (e) {
-    let name = bindings[e.keyCode]
+    let name = bindings.get(e.keyCode)
     if (typeof name !== undef) {
-      held[name] = false
-      released[name] = true
+      held.set(name, false)
+      released.set(name, true)
       needsReset.push(name)
     }
     console.log(e.keyCode, name, e)
