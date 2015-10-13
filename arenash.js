@@ -697,7 +697,7 @@
       }
     }
   }
-  let particleBehaviors = {
+  /* let particleBehaviors = {
     putOnMouse: function (entity) {
       entity.pos[0] = mp[0]
       entity.pos[1] = mp[1]
@@ -728,7 +728,7 @@
       }
     }
     return effects
-  }())
+  }()) */
   // let collisionHistory = []
   let bulletCollisions = {
     line: (function () {
@@ -788,7 +788,6 @@
   let copyModel = function (model) {
     let arr = []
     let i = model.length
-    let o = {}
     arr.length = i
     while (i--) {
       arr[i] = [model[i][0], model[i][1]]
@@ -900,13 +899,13 @@
       thing.ticks[i](thing)
     }
   }
-  let doFor = function (thing, array) {
+  /* let doFor = function (thing, array) {
     let i
     let l = array.length
     for (i = 0; i < l; i++) {
       array[i](thing)
     }
-  }
+  } */
   // TODO: Redesign these systems
   let traits = (function () {
     let traits = {
@@ -1035,7 +1034,7 @@
     }
     return tick
   }())
-  let makeHull = function (name) {
+  /* let makeHull = function (name) {
     let hull
     let model
     let arr
@@ -1058,13 +1057,14 @@
       arr[i] = [hull[i][0], hull[i][1]]
     }
     return arr
-  }
+  } */
+  /* broken function
   let towardAngle = function (fromRad, toRad, byRad) {
     if (toRad < fromRad) {
       byRad = -byRad
     }
     return fromRad + byRad
-  }
+  } */
 
   let hitHandlers = {
     reduceAndRemove: function (bullet) {
@@ -1592,14 +1592,14 @@
     // let v = vec2.create()
     return function (delta) {
       mat3.translate(camera, camera, delta)
-      mat3.screen(icamera, camera)
+      mat3.invert(icamera, camera)
     }
   }())
   let scale = (function () {
     // let v = vec2.create()
     return function (scale) {
       mat3.scale(camera, camera, scale)
-      mat3.screen(icamera, camera)
+      mat3.invert(icamera, camera)
     }
   }())
   let startTime = Date.now()
@@ -1661,7 +1661,7 @@
       ctx.stroke()
     }
   }())
-  let renderHull = (function () {
+  /* let renderHull = (function () {
     let vec = vec2.create()
     let pos = vec2.create()
     return function (hull, parent, transform) {
@@ -1687,7 +1687,7 @@
         ctx.fill()
       }
     }
-  }())
+  }()) */
   let inTri = (function () {
     let v0 = vec2.create()
     let v1 = vec2.create()
@@ -1737,14 +1737,9 @@
 
   let width = 0
   let height = 0
-  let renderTick
-  renderTick = function () {
+  let renderTick = function () {
     let entity
     let i
-    requestAnimationFrame(renderTick)
-    frameStart = performance.now()
-    gameTick()
-
     // let renderStart = pnow()
     ctx.strokeStyle = 'white'
     ctx.fillStyle = '#202020'
@@ -1805,9 +1800,16 @@
     }
     ctx.restore()
   }
+  let coreTick
+  coreTick = function () {
+    requestAnimationFrame(coreTick)
+    frameStart = performance.now()
+    gameTick()
+    renderTick()
+  }
   let startGame = function () {
     let rawHand = [cards[6], cards[1], cards[2], cards[3], cards[4], cards[5]]
-    requestAnimationFrame(renderTick)
+    requestAnimationFrame(coreTick)
     // gameLoopTimer = setInterval(gameTick, 1000 / framerate)
 
     hand = rawHand.map(buildCard)
@@ -1855,6 +1857,7 @@
       pressed.set(name, true)
       held.set(name, true)
       needsReset.push(name)
+      e.preventDefault()
     }
   }, false)
   window.addEventListener('keyup', function (e) {
@@ -1863,18 +1866,19 @@
       held.set(name, false)
       released.set(name, true)
       needsReset.push(name)
+      e.preventDefault()
     }
     console.log(e.keyCode, name, e)
   }, false)
 
   window.addEventListener('load', function () {
-    canvas.width = canvas.offsetWidth
-    canvas.height = canvas.offsetHeight
+    canvas.width = canvas.offsetWidth * window.devicePixelRatio
+    canvas.height = canvas.offsetHeight * window.devicePixelRatio
     width = canvas.offsetWidth
     height = canvas.offsetHeight
-    ctx.translate(width / 2, height / 2)
-    ctx.scale(1, -1)
-    mat3.scale(camera, camera, [0.25, 0.25])
+    ctx.translate(width / 2 * window.devicePixelRatio, height / 2 * window.devicePixelRatio)
+    ctx.scale(window.devicePixelRatio, -window.devicePixelRatio)
+    mat3.scale(camera, camera, [0.5 / window.devicePixelRatio, 0.5 / window.devicePixelRatio])
     mat3.invert(icamera, camera)
     startGame()
   }, false)
@@ -1915,39 +1919,6 @@
     let r1 = mat3.angle(a)
     let r2 = mat3.angle(b)
     mat3.rotate(out, a, r2 - r1)
-  }
-  mat3.screen = function (out, a) {
-    let a00 = a[0]
-    let a01 = a[1]
-    let a02 = a[2]
-    let a10 = a[3]
-    let a11 = a[4]
-    let a12 = a[5]
-    let a20 = a[6]
-    let a21 = a[7]
-    let a22 = a[8]
-
-    let b01 = a22 * a11 - a12 * a21
-    let b11 = -a22 * a10 + a12 * a20
-    let b21 = a21 * a10 - a11 * a20
-
-    // Calculate the determinant
-    let det = a00 * b01 + a01 * b11 + a02 * b21
-
-    if (!det) {
-      return null
-    }
-    det = 1.0 / det
-
-    out[0] = b01 * det
-    out[1] = (-a22 * a01 + a02 * a21) * det
-    out[2] = (a12 * a01 - a02 * a11) * det
-    out[3] = b11 * det
-    out[4] = (a22 * a00 - a02 * a20) * det
-    out[5] = (-a12 * a00 + a02 * a10) * det
-    out[6] = b21 * det * 2
-    out[7] = (-a21 * a00 + a01 * a20) * det * 2
-    out[8] = (a11 * a00 - a01 * a10) * det
   }
   mat3.translateInPlaceTo = function (out, v) {
     let x = v[0]
