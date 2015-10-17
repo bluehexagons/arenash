@@ -1,13 +1,16 @@
 ;(function () {
   'use strong'
   let vec2 = window.vec2
+  let vec3 = window.vec3
   let mat3 = window.mat3
+  let mat4 = window.mat4
   let requestAnimationFrame = window.requestAnimationFrame
 
   let canvas = document.createElement('canvas')
   let ctx = canvas.getContext('2d')
-  let mp = vec2.create()
-  let ma = 0
+  let mp = vec3.create()
+  // let ma = 0
+  let mn = [1, 0]
   let map = function (o) {
     if (!o) {
       return new Map()
@@ -44,8 +47,13 @@
     32: 'hand' // space
   })
   let keyNames = map({
+    13: 'enter',
     16: 'shift',
+    17: 'ctrl',
+    18: 'alt',
+    27: 'esc',
     32: 'space',
+    91: 'super',
     'M1': 'Mouse 1',
     'M2': 'Mouse 2',
     'M3': 'Mouse 3'
@@ -800,6 +808,7 @@
       this.mesh = copyModel(models[modelName])
       this.scale = scale
       this.rotation = rotation
+      this.facing = [Math.sin(rotation), Math.cos(rotation)]
       this.transform = mat3.create()
       this.stale = scale !== 1 || rotation !== 0
     }
@@ -807,6 +816,18 @@
       if (this.rotation !== rotation) {
         this.stale = true
         this.rotation = rotation
+        this.facing[0] = Math.sin(rotation)
+        this.facing[1] = Math.cos(rotation)
+      }
+    }
+    setFacing (facing) {
+      if (this.facing[0] !== facing[0] && this.facing[1] !== facing[1]) {
+        this.stale = true
+        // this.rotation = rotation
+        this.facing[0] = facing[0]
+        this.facing[1] = facing[1]
+        this.rotation = Math.atan2(this.facing[0], this.facing[1])
+        // TODO: remove primary use of rotation property?
       }
     }
     setScale (scale) {
@@ -818,7 +839,7 @@
     update () {
       let i, model, mesh, transform
       if (this.stale) {
-        mat3.setTransform(this.transform, this.scale, this.rotation)
+        mat3.setTransform(this.transform, this.scale, this.facing)
         model = this.model
         mesh = this.mesh
         transform = this.transform
@@ -1017,7 +1038,8 @@
       // }
       // mat3.rotate(ship.transform, ship.transform, ma-mat3.angle(ship.transform))
       // mat3.rotateTo(ship.transform, ship.transform, ma)
-      ship.mesh.setRotation(ma)
+      // ship.mesh.setRotation(ma)
+      ship.mesh.setFacing(mn)
       ship.mesh.update()
     }
     tick.rotateToMouse = function (ship) {
@@ -1170,6 +1192,7 @@
         this.projectileData = this.projectileData || { speed: 4000, variance: 1000, spread: Math.PI * 0.1, lifetime: 500, mask: 0 }
         this.projectileData.mask = collisionMasks.enemy
         this.mesh = new MeshInstance(this.modelName, this.scale, this.rotation)
+        this.mesh.setRotation(this.rotation)
         this.mesh.update()
       }
     }
@@ -1179,7 +1202,7 @@
     if (parent) {
       weapon.parent = parent
       weapon.pos = position
-      weapon.mesh.setRotation(rotation)
+      this.rotation = rotation
     }
     weapon.init()
     return weapon
@@ -1517,8 +1540,8 @@
     }
   }
   let activeTick = null
+  let mdiff = [0, 0]
   let arena = function () {
-    let newMA
     let entity
     let played = checkForPlayedCard()
     let spawner
@@ -1528,14 +1551,17 @@
       playCard(played, lastPlayedIndex)
     }
 
-    newMA = Math.atan2(mp[1] - ship.pos[1], mp[0] - ship.pos[0]) - Math.PI * 0.5
+    vec2.subtract(mdiff, mp, ship.pos)
+    mdiff[0] = -mdiff[0]
+    vec2.normalize(mn, mdiff) // mn is the mouse normal from the ship
+    /* newMA = Math.atan2(mp[1] - ship.pos[1], mp[0] - ship.pos[0]) - Math.PI * 0.5
     if (newMA !== ma) {
       ma = newMA
 
       // rotated = true
     } else {
       // rotated = false
-    }
+    } */
     doTicks(ship)
     // ship.mesh.update()
     while (true) {
@@ -1585,21 +1611,24 @@
   // let rotated = false
   activeTick = shipWaiting
 
-  let camera = mat3.create()
-  let icamera = mat3.create()
+  let camera = mat4.create()
+  let icamera = mat4.create()
 
+  let offset = vec3.create()
   let pan = (function () {
     // let v = vec2.create()
     return function (delta) {
-      mat3.translate(camera, camera, delta)
-      mat3.invert(icamera, camera)
+      vec3.add(offset, offset, delta)
+      // vec3.transformMat4 = function(out, a, m) <-- can be used to get position from mat4
+      mat4.translate(camera, camera, delta)
+      mat4.invert(icamera, camera)
     }
   }())
   let scale = (function () {
     // let v = vec2.create()
     return function (scale) {
-      mat3.scale(camera, camera, scale)
-      mat3.invert(icamera, camera)
+      mat4.scale(camera, camera, scale)
+      mat4.invert(icamera, camera)
     }
   }())
   let startTime = Date.now()
@@ -1643,15 +1672,15 @@
         i = i - 3
 
         vec2.add(p1, model[i], pos)
-        vec2.transformMat3(p1, p1, camera)
+        vec2.transformMat4(p1, p1, camera)
         ctx.moveTo(p1[0], p1[1])
 
         vec2.add(p2, model[i + 1], pos)
-        vec2.transformMat3(p2, p2, camera)
+        vec2.transformMat4(p2, p2, camera)
         ctx.lineTo(p2[0], p2[1])
 
         vec2.add(p3, model[i + 2], pos)
-        vec2.transformMat3(p3, p3, camera)
+        vec2.transformMat4(p3, p3, camera)
         ctx.lineTo(p3[0], p3[1])
 
         ctx.lineTo(p1[0], p1[1])
@@ -1817,7 +1846,6 @@
     ctx.font = '20pt Arial'
     ctx.lineWidth = 1 / 3
   }
-  window.getShip = function () { return ship }
   document.body.style.margin = '0px'
   canvas.style.width = '100%'
   canvas.style.height = '100%'
@@ -1826,7 +1854,7 @@
   canvas.addEventListener('mousemove', function (e) {
     mp[0] = (e.clientX - width / 2)
     mp[1] = (-e.clientY + height / 2)
-    vec2.transformMat3(mp, mp, icamera)
+    vec3.transformMat4(mp, mp, icamera)
     e.preventDefault()
   }, false)
   canvas.addEventListener('mousedown', function (e) {
@@ -1871,15 +1899,19 @@
     console.log(e.keyCode, name, e)
   }, false)
 
+  let ssaa = 1
+  let density = window.devicePixelRatio * ssaa
   window.addEventListener('load', function () {
-    canvas.width = canvas.offsetWidth * window.devicePixelRatio
-    canvas.height = canvas.offsetHeight * window.devicePixelRatio
+    canvas.width = canvas.offsetWidth * density
+    canvas.height = canvas.offsetHeight * density
     width = canvas.offsetWidth
     height = canvas.offsetHeight
-    ctx.translate(width / 2 * window.devicePixelRatio, height / 2 * window.devicePixelRatio)
-    ctx.scale(window.devicePixelRatio, -window.devicePixelRatio)
-    mat3.scale(camera, camera, [0.5 / window.devicePixelRatio, 0.5 / window.devicePixelRatio])
-    mat3.invert(icamera, camera)
+    ctx.translate(width / 2 * density, height / 2 * density)
+    ctx.scale(density, -density)
+    mat4.scale(camera, camera, [0.2, 0.2, 1])
+    // mat4.perspective(camera, 90, height / width, 0, 1)
+    // mat4.rotateZ(camera, camera, 0.5)
+    mat4.invert(icamera, camera)
     startGame()
   }, false)
   window.canvas = canvas
@@ -1896,6 +1928,7 @@
   window.scale = scale
   window.segIntersection = segIntersection
   window.segIntersection2 = segIntersection2
+  window.getShip = function () { return ship }
   document.body.appendChild(canvas)
 
   vec2.crossVal = function (a, b) {
@@ -1927,15 +1960,13 @@
     out[7] = x * out[1] + y * out[4] + out[7]
     out[8] = x * out[2] + y * out[5] + out[8]
   }
-  mat3.setTransform = function (out, scale, rad) {
-    let s = Math.sin(rad)
-    let c = Math.cos(rad)
-    out[0] = c * scale
-    out[1] = s * scale
+  mat3.setTransform = function (out, scale, facing) {
+    out[0] = facing[1] * scale
+    out[1] = facing[0] * scale
     out[2] = 0
 
-    out[3] = -s * scale
-    out[4] = c * scale
+    out[3] = -facing[0] * scale
+    out[4] = facing[1] * scale
     out[5] = 0
 
     out[6] = 0
