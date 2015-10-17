@@ -96,10 +96,15 @@
       [1, 1],
       [1, -1]
     ],
-    triangle: [
+    triangle_bullet: [
       [-0.25, -1],
       [0.25, -1],
       [0, 0]
+    ],
+    triangle: [
+      [-1, -1],
+      [1, -1],
+      [0, 1]
     ],
     bears: [[0.000000, 0.000000], [-0.065835, 0.971586], [-0.336803, 0.400000],
       [-0.318697, 0.000000], [-0.478231, -0.716563], [0.000000, -1.005496],
@@ -871,31 +876,48 @@
       return val
     }
   }
+  let Projectile = class {
+    constructor (data, parent) {
+      this.ticks = null
+      this.mesh = null
+      this.modelName = ''
+      this.parent = parent
+      this.collision = bulletCollisions.line
+      this.pos = vec2.clone(parent.pos)
+      this.lastPos = vec2.clone(parent.pos)
+      this.delta = vec2.create()
+      this.speed = 0
+      this.rotation = 0
+      this.scale = 1
+    }
+    init () {
+      this.mesh = new MeshInstance(this.modelName, this.scale, this.rotation)
+      this.mesh.update()
+      this.delta[0] = -Math.sin(this.rotation) * this.speed
+      this.delta[1] = Math.cos(this.rotation) * this.speed
+    }
+  }
   let projectiles = (function () {
     let projectiles = {}
-    projectiles.Bullet = class {
+    projectiles.Bullet = class extends Projectile {
       constructor (data, parent) {
-        let speedVariance = Math.random() * 2 - 1
-        let scale = 30
-        let rotation = parent.mesh.rotation + ((Math.random() * 2 - 1) * data.spread)
-        let speed = (data.speed + (speedVariance * data.variance)) * frameTime
-        let modelName = 'triangle'
-        this.ticks = [behaviors.moveForward, behaviors.lifetime]
-        this.modelName = modelName
-        // this.killOn = now + Math.abs(speedVariance * data.lifetime)
+        super(data, parent)
+        this.scale = 30
+        this.rotation = parent.mesh.rotation + ((Math.random() * 2 - 1) * data.spread)
+        this.speed = (data.speed + ((Math.random() * 2 - 1) * data.variance)) * frameTime
+        this.modelName = 'triangle_bullet'
         this.killOn = now + data.lifetime
         this.mask = data.mask
-        this.pos = vec2.clone(parent.pos)
-        this.lastPos = vec2.clone(parent.pos)
-        this.delta = vec2.fromValues(-Math.sin(rotation) * speed, Math.cos(rotation) * speed)
-        this.collision = bulletCollisions.line
-        let mesh = new MeshInstance(modelName, scale, rotation)
-        mesh.update()
-        this.mesh = mesh
+        this.ticks = [behaviors.moveForward, behaviors.lifetime]
       }
     }
     return projectiles
   }())
+  let makeProjectile = function (Projectile, data, ship) {
+    let p = new Projectile(data, ship)
+    p.init()
+    return p
+  }
 
   let copyProps = function (from, to) {
     let keys = Object.keys(from)
@@ -1149,51 +1171,79 @@
   }())
   let weaponShoot = {
     shootProjectile: function (weapon) {
-      bullets.push(new weapon.Projectile(weapon.projectileData, ship))
+      bullets.push(makeProjectile(weapon.Projectile, weapon.projectileData, ship))
+    }
+  }
+  let Weapon = class {
+    constructor (data) {
+      data = data || {}
+      this.data = map(data)
+
+      this.scale = 1
+      this.rotation = 0
+      this.turnRate = 0
+      this.modelName = ''
+      this.ammunition = -1
+      this.sideAmmo = -1
+      this.magSize = -1
+      this.nextFire = 0
+      this.fireRate = 0
+      this.reloadTime = -1
+
+      this.ticks = []
+      this.equip = []
+      this.shoot = weaponShoot.shootProjectile
+      this.projectileData = null
+      this.Projectile = projectiles.Bullet
+      this.parent = null
+      this.pos = null
+
+      this.mesh = null
+    }
+    init () {
+      mapToObj(this.data, this)
+      if (this.magSize === -1) {
+        this.magSize = this.ammunition
+      }
+      ;(this.data.get('tick') || weaponTick.auto)(this)
+      ;(this.data.get('rotate') || shipTick.rotateToMouse)(this)
+      if (this.sideAmmo >= 0) {
+        weaponTick.reload(this)
+      }
+      this.projectileData = this.projectileData || { speed: 4000, variance: 1000, spread: Math.PI * 0.1, lifetime: 500, mask: 0 }
+      this.projectileData.mask = collisionMasks.enemy
+      this.mesh = new MeshInstance(this.modelName, this.scale, this.rotation)
+      // this.mesh.setRotation(this.rotation)
+      this.mesh.update()
     }
   }
   let weapons = {
-    Pewgun: class {
+    Pewgun: class extends Weapon {
       constructor (data) {
-        data = data || {}
-        this.data = map(data)
+        super(data)
 
         this.scale = 50
-        this.rotation = 0
         this.turnRate = Math.PI * 0.2
-        this.modelName = 'weapon_001'
-        this.ammunition = -1
-        this.sideAmmo = -1
-        this.magSize = -1
-        this.nextFire = 0
-        this.fireRate = 0
+        this.modelName = 'triangle'
         this.reloadTime = 2000
 
-        this.ticks = []
-        this.equip = []
         this.shoot = weaponShoot.shootProjectile
         this.projectileData = null
         this.Projectile = projectiles.Bullet
-        this.parent = null
-        this.pos = null
-
-        this.mesh = null
       }
-      init () {
-        mapToObj(this.data, this)
-        if (this.magSize === -1) {
-          this.magSize = this.ammunition
-        }
-        ;(this.data.get('tick') || weaponTick.auto)(this)
-        ;(this.data.get('rotate') || shipTick.rotateToMouse)(this)
-        if (this.sideAmmo >= 0) {
-          weaponTick.reload(this)
-        }
-        this.projectileData = this.projectileData || { speed: 4000, variance: 1000, spread: Math.PI * 0.1, lifetime: 500, mask: 0 }
-        this.projectileData.mask = collisionMasks.enemy
-        this.mesh = new MeshInstance(this.modelName, this.scale, this.rotation)
-        this.mesh.setRotation(this.rotation)
-        this.mesh.update()
+    },
+    Trigun: class extends Weapon {
+      constructor (data) {
+        super(data)
+
+        this.scale = 50
+        this.turnRate = Math.PI * 0.2
+        this.modelName = 'triangle'
+        this.reloadTime = 2000
+
+        this.shoot = weaponShoot.shootProjectile
+        this.projectileData = null
+        this.Projectile = projectiles.Bullet
       }
     }
   }
