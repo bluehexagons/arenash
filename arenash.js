@@ -1252,7 +1252,7 @@
     if (parent) {
       weapon.parent = parent
       weapon.pos = position
-      this.rotation = rotation
+      weapon.rotation = rotation
     }
     weapon.init()
     return weapon
@@ -1301,8 +1301,6 @@
         this.movementSpeed = 1000
         this.turnRate = Math.PI * 0.1
         this.hitpoints = 255
-        this.collisionMasks = collisionMasks.player
-        this.hitBy = hitHandlers.reduceAndRemove
         // doFor(this.weapon, this.weapon.equip)
       }
     },
@@ -1314,8 +1312,6 @@
         this.movementSpeed = 1300
         this.turnRate = Math.PI * 0.1
         this.hitpoints = 255
-        this.collisionMasks = collisionMasks.player
-        this.hitBy = hitHandlers.reduceAndRemove
         // doFor(this.weapon, this.weapon.equip)
       }
     },
@@ -1327,8 +1323,6 @@
         this.movementSpeed = 1500
         this.turnRate = Math.PI * 0.1
         this.hitpoints = 255
-        this.collisionMasks = collisionMasks.player
-        this.hitBy = hitHandlers.reduceAndRemove
         // doFor(this.weapon, this.weapon.equip)
       }
     },
@@ -1340,8 +1334,6 @@
         this.movementSpeed = 1100
         this.turnRate = Math.PI * 0.1
         this.hitpoints = 255
-        this.collisionMasks = collisionMasks.player
-        this.hitBy = hitHandlers.reduceAndRemove
         // doFor(this.weapon, this.weapon.equip)
       }
     },
@@ -1353,8 +1345,6 @@
         this.movementSpeed = 1100
         this.turnRate = Math.PI * 0.1
         this.hitpoints = 255
-        this.collisionMasks = collisionMasks.player
-        this.hitBy = hitHandlers.reduceAndRemove
         // doFor(this.weapon, this.weapon.equip)
       }
     },
@@ -1366,8 +1356,6 @@
         this.movementSpeed = 1100
         this.turnRate = Math.PI * 0.1
         this.hitpoints = 255
-        this.collisionMasks = collisionMasks.player
-        this.hitBy = hitHandlers.reduceAndRemove
         // doFor(this.weapon, this.weapon.equip)
       }
     }
