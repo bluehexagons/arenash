@@ -44,7 +44,8 @@
     69: 'use', // e
     70: 'activate', // f
     16: 'shift', // shift
-    32: 'hand' // space
+    32: 'hand', // space
+    192: 'console'
   })
   let keyNames = map({
     13: 'enter',
@@ -1802,6 +1803,19 @@
     }
   }())
 
+  let dbgProg = null // program to send keyboard input to
+  let dbgLog = [] // scrollback
+  let dbgTimes = [] // stores times for log entries, used for fading inactive logs
+  let topLine = 0
+  let progs = {
+    sh: (() => {
+      console.log('hi')
+      return () => {
+
+      }
+    })()
+  }
+
   let width = 0
   let height = 0
   let renderTick = function () {
@@ -1881,7 +1895,8 @@
 
     hand = rawHand.map(buildCard)
     // particles.push(new effects.Cursor())
-    ctx.font = '20pt Arial'
+    // ctx.font = '20pt Arial'
+    ctx.font = '20pt Droid Sans Mono'
     ctx.lineWidth = 1 / 3
   }
   document.body.style.margin = '0px'
@@ -1918,6 +1933,11 @@
     e.preventDefault()
   }, false)
   window.addEventListener('keydown', function (e) {
+    if (dbgProg !== null) {
+      dbgProg(e)
+      e.preventDefault()
+      return
+    }
     let name = bindings.get(e.keyCode)
     if (typeof name !== undef && !held.get(name)) {
       pressed.set(name, true)
