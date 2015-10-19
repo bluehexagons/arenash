@@ -5,7 +5,9 @@
   let mat3 = window.mat3
   let mat4 = window.mat4
   let requestAnimationFrame = window.requestAnimationFrame
+  let lastPaste = null
 
+  let dbg
   let canvas = document.createElement('canvas')
   let ctx = canvas.getContext('2d')
   let mp = vec3.create()
@@ -45,9 +47,11 @@
     70: 'activate', // f
     16: 'shift', // shift
     32: 'hand', // space
-    192: 'console'
+    192: 'console',
+    27: 'menu'
   })
   let keyNames = map({
+    8: 'backspace',
     13: 'enter',
     16: 'shift',
     17: 'ctrl',
@@ -931,9 +935,10 @@
     for (let key of keys) {
       if (to.hasOwnProperty(key)) {
         to[key] = from.get(key)
-      } else {
-        console.log('Tried to copy data property ' + key + ' to object from map')
       }
+      /* else {
+        dbg('Failed to copy data property ' + key + ' to object from map')
+      } */
     }
   }
   let doTicks = function (thing) {
@@ -1159,7 +1164,7 @@
           weapon.reloading = false
           weapon.ammunition = Math.min(weapon.sideAmmo, weapon.magSize)
           weapon.sideAmmo = weapon.sideAmmo - weapon.ammunition
-          console.log('reloaded', weapon.ammunition, weapon.sideAmmo)
+          dbg('reloaded', weapon.ammunition, weapon.sideAmmo)
         }
       }
     }
@@ -1493,7 +1498,7 @@
       return function () {
         let spawnShip
         if (Math.random() < chance) {
-          console.log('spawning')
+          // dbg('spawning')
           spawnShip = new ShipType(data)
           spawnShip.init()
           spawnShip.pos[0] = ship.pos[0] + (Math.random() - 0.5) * 2000
@@ -1616,7 +1621,9 @@
         break
       }
       doTicks(entity)
-      if (!entity.mesh) console.log(entity)
+      if (!entity.mesh) {
+        console.log(entity)
+      }
       entity.mesh.update()
     }
     while (true) {
@@ -1640,7 +1647,7 @@
       if (played.hasOwnProperty('ship')) {
         // while waiting for a ship to be played, only let ships get played
         activeTick = arena
-        console.log('played a card')
+        dbg('played a card')
         playCard(played, lastPlayedIndex)
         spawners.push(spawnTicks.randomBears)
       }
@@ -1803,21 +1810,474 @@
     }
   }())
 
+  let width = 0
+  let height = 0
+  let ssaa = 2
+  let density = window.devicePixelRatio * ssaa
+
+  let isPrintable = (keycode) => {
+    return (keycode > 47 && keycode < 58) || // number keys
+      keycode === 32 || keycode === 13 || // spacebar & return key(s) (if you want to allow carriage returns)
+      (keycode > 64 && keycode < 91) || // letter keys
+      (keycode > 95 && keycode < 112) || // numpad keys
+      (keycode > 185 && keycode < 193) || // ;=,-./` (in order)
+      (keycode > 218 && keycode < 223)    // [\]' (in order)
+  }
+
+  let resolvePath = function (path, from, home) {
+    let split
+    let i = 0
+    let l
+    let current = ''
+    let dest
+    if (path[0] === '~') {
+      current = home || ''
+      i = 1
+    } else if (path[0] !== '/') {
+      path = from + '/' + path
+    }
+    split = path.split('/')
+    l = split.length
+    for (; i < l; i++) {
+      dest = split[i]
+      if (dest === '' || dest === '.') {
+      } else if (dest === '..') {
+        current = current.substring(0, current.lastIndexOf('/'))
+      } else {
+        current = current + '/' + dest
+      }
+    }
+    return current || '/'
+  }
+  let getArgs = function (text) {
+    let inQuotes = 0
+    let args = []
+    let current = null
+    let ws = '\t '
+    let qt = ' \'"'
+    let i
+    let l = text.length
+    let ch
+    for (i = 0; i < l; i++) {
+      ch = text[i]
+      if (ch === '\\' && i + 1 < text.length && current !== null) {
+        i = i + 1
+        current = current + text[i]
+        continue
+      }
+      if (current === null) {
+        if (ws.indexOf(ch) === -1) {
+          inQuotes = Math.max(qt.indexOf(ch), 0)
+          if (!inQuotes) {
+            current = ch
+          } else {
+            current = ''
+          }
+        }
+      } else {
+        if ((!inQuotes && ws.indexOf(ch) !== -1) || (qt.indexOf(ch) === inQuotes)) {
+          args.push(current)
+          current = null
+          inQuotes = 0
+        } else {
+          current += ch
+        }
+      }
+    }
+    if (current) {
+      args.push(current)
+    }
+    return args
+  }
+  let getFilename = function (path) {
+    return path.substring(path.lastIndexOf('/') + 1)
+  }
+  window.resolvePath = resolvePath
+  window.getArgs = getArgs
+  let dbgActive = false
   let dbgProg = null // program to send keyboard input to
   let dbgLog = [] // scrollback
   let dbgTimes = [] // stores times for log entries, used for fading inactive logs
-  let topLine = 0
-  let progs = {
-    sh: (() => {
-      console.log('hi')
-      return () => {
-
+  let shell = null
+  let files
+  files = (function () {
+    let f = {
+      '/': {
+        contents: ['/bin', '/home']
+      },
+      '/bin': {
+        contents: ['pwd', 'ls', 'export']
+      },
+      '/home': {
+        contents: []
+      },
+      'pwd': {
+        mode: 0b111,
+        exec: function (args, stdout, stderr, wd, env) {
+          stdout(wd)
+        }
+      },
+      'ls': {
+        mode: 0b111,
+        exec: function (args, stdout, stderr, wd, env) {
+          let dir = files.get(wd)
+          stdout(Array.from(dir.contents.keys()).map(getFilename).join('  '))
+        }
+      },
+      'export': {
+        mode: 0b111,
+        exec: function (args, stdout, stderr, wd, env) {
+          if (args.length === 1) {
+            for (let key of env.keys()) {
+              stdout(key + '=' + env.get(key))
+            }
+            return
+          }
+          let i = args[1].indexOf('=')
+          if (i === -1) {
+            return
+          }
+          env.set(args[1].substring(0, i), args[1].substring(i + 1))
+        }
       }
-    })()
+    }
+    let map = new Map()
+    let keys = Object.keys(f)
+    for (let key of keys) {
+      if (key[0] === '/') {
+        // directory
+        let m = new Map()
+        for (let o of f[key].contents) {
+          m.set(o, null)
+        }
+        map.set(key, {
+          contents: m
+        })
+      } else {
+        // file
+        map.set(key, f[key])
+      }
+    }
+    for (let key of keys) {
+      if (key[0] === '/') {
+        // directory
+        let m = map.get(key).contents
+        for (let o of m.keys()) {
+          m.set(o, map.get(o))
+        }
+      }
+    }
+    return map
+  }())
+  let getFile = function (path) {
+    let dirName = path.substring(0, path.lastIndexOf('/'))
+    let fileName = path.substring(path.lastIndexOf('/') + 1)
+    if (path[0] !== '/' || !files.has(dirName)) {
+      // must always be an absolute path
+      return null
+    }
+    let dir = files.get(dirName)
+    if (!dir.contents.has(fileName)) {
+      return null
+    } else {
+      return dir.contents.get(fileName)
+    }
   }
+  let progs = {
+    sh: () => {
+      let typed = ''
+      let cursorPos = 0
+      let wasActive = false
+      let cursorLeft = 0
+      let cursorWidth = 0
+      let stale = true
+      let clipboard = ''
+      let lastKey = 0
+      let environment = new Map()
+      environment.set('PATH', '/bin')
+      environment.set('HOME', '/home')
+      let wd = environment.get('HOME')
+      dbgLog.push('')
+      dbgTimes.push(Date.now())
+      let stdin = (data) => {
+        dbgLog.push(data, dbgLog.pop())
+        dbgTimes.push(Date.now(), dbgTimes.pop())
+      }
+      let history = []
+      let historyScroll = 0
+      let historyPushed = false
+      let execute = (script) => {
+        let lines = script.split('\n')
+        for (let i = 0; i < lines.length; i++) {
+          let line = lines[i]
+          stdin(line)
+          while (line[line.length - 1] === '\\' && i < lines.length - 1) {
+            // check for escaped newlines
+            i++
+            stdin(lines[i])
+            line = line.substring(0, line.length - 1) + ' ' + lines[i]
+          }
 
-  let width = 0
-  let height = 0
+          // parse line
+          let args = getArgs(line)
+          if (args.length > 0) {
+            if (args[0].indexOf('/') !== -1) {
+              // path
+              let resolved = resolvePath(args[0], wd, environment.get('HOME'))
+              if (files.has(resolved)) {
+                // directory
+                stdin('-: ' + args[0] + ': Is a directory')
+                return
+              }
+              let file = getFile(resolved)
+              if (file !== null) {
+                if ((file.mode & 0b100) !== 0) {
+                  file.exec(args, stdin, stdin, wd, environment)
+                } else {
+                  stdin('-: ' + args[0] + ': Is a file')
+                }
+              }
+              return
+            }
+
+            // builtin
+            if (args[0] === 'cd') {
+              if (args.length === 1) {
+                wd = resolvePath('~')
+                return
+              }
+              let path = resolvePath(args[1], wd, environment.get('HOME'))
+              if (!files.has(path)) {
+                stdin('-: cd: ' + args[1] + ': No such file or directory')
+                return
+              }
+              wd = path
+              return
+            }
+
+            // bin
+            let paths = environment.get('PATH').split(':')
+            let found = false
+            for (let path of paths) {
+              if (files.has(path)) {
+                let dir = files.get(path)
+                if (dir.contents.has(args[0])) {
+                  let file = dir.contents.get(args[0])
+                  if ((file.mode & 0b100) !== 0) {
+                    file.exec(args, stdin, stdin, wd, environment)
+                    found = true
+                    break
+                  }
+                }
+              }
+            }
+            if (!found) {
+              stdin('-: ' + args[0] + ': command not found')
+            }
+          }
+        }
+      }
+      let controlKeys = map({
+        'a': () => {
+          cursorPos = 0
+          stale = true
+        },
+        'e': () => {
+          cursorPos = typed.length
+          stale = true
+        },
+        'k': () => {
+          clipboard = typed.substring(cursorPos, typed.length)
+          typed = typed.substring(0, cursorPos)
+          stale = true
+          dbgLog[dbgLog.length - 1] = typed
+        },
+        'u': () => {
+          clipboard = typed.substring(0, cursorPos)
+          typed = typed.substring(cursorPos)
+          cursorPos = 0
+          stale = true
+          dbgLog[dbgLog.length - 1] = typed
+        },
+        'y': () => {
+          typed = typed.substring(0, cursorPos) + clipboard + typed.substring(cursorPos, typed.length)
+          cursorPos = cursorPos + clipboard.length
+          stale = true
+          dbgLog[dbgLog.length - 1] = typed
+        },
+        'v': (e) => {
+          if (e.key === 'Insert' && !e.shiftKey) {
+            return
+          }
+          typed = typed.substring(0, cursorPos) + lastPaste + typed.substring(cursorPos, typed.length)
+          cursorPos = cursorPos + lastPaste.length
+          stale = true
+          dbgLog[dbgLog.length - 1] = typed
+        },
+        'f': () => {
+          if (cursorPos < typed.length) {
+            cursorPos = cursorPos + 1
+            stale = true
+          }
+        },
+        'b': () => {
+          if (cursorPos > 0) {
+            cursorPos = cursorPos - 1
+            stale = true
+          }
+        },
+        'd': () => {
+          if (cursorPos < typed.length) {
+            typed = typed.substring(0, cursorPos) + typed.substring(cursorPos + 1)
+            stale = true
+            dbgLog[dbgLog.length - 1] = typed
+          }
+        },
+        'h': () => {
+          if (cursorPos > 0) {
+            cursorPos = cursorPos - 1
+            stale = true
+            typed = typed.substring(0, cursorPos) + typed.substring(cursorPos + 1)
+            dbgLog[dbgLog.length - 1] = typed
+          }
+        },
+        'p': () => {
+          if (historyScroll < history.length) {
+            if (historyScroll === 0 && history.length > 0 && history[history.length - 1] !== typed) {
+              history.push(typed)
+              historyPushed = true
+              historyScroll = historyScroll + 1
+            }
+            historyScroll = historyScroll + 1
+            typed = history[history.length - historyScroll]
+            dbgLog[dbgLog.length - 1] = typed
+            cursorPos = typed.length
+            stale = true
+          }
+        },
+        'n': () => {
+          if (historyScroll > 1) {
+            historyScroll = historyScroll - 1
+            typed = history[history.length - historyScroll]
+            dbgLog[dbgLog.length - 1] = typed
+            cursorPos = typed.length
+            stale = true
+          }
+        },
+        'l': () => {
+          dbgLog.length = 1
+          dbgTimes.length = 1
+          dbgLog[0] = typed
+        },
+        't': () => {
+          if (cursorPos > 0) {
+            if (cursorPos < typed.length) {
+              typed = typed.substring(0, cursorPos - 1) + typed[cursorPos + 1] + typed[cursorPos] + typed.substring(cursorPos + 1)
+              dbgLog[dbgLog.length - 1] = typed
+              stale = true
+            } else {
+              typed = typed.substring(0, cursorPos - 2) + typed[cursorPos - 1] + typed[cursorPos - 2]
+            }
+          }
+        }
+      })
+      controlKeys.set('V', controlKeys.get('v'))
+      let controlToChar = map({
+        'Delete': 'd',
+        'Backspace': 'h',
+        'ArrowLeft': 'b',
+        'ArrowRight': 'f',
+        'ArrowUp': 'p',
+        'ArrowDown': 'n',
+        'Home': 'a',
+        'End': 'e',
+        'Insert': 'V'
+      })
+      return {
+        input: (e) => {
+          lastKey = Date.now()
+          if (e.ctrlKey) {
+            if (controlKeys.has(e.key)) {
+              controlKeys.get(e.key)(e)
+            }
+          } else if (e.keyCode === 13) {
+            if (history.length === 0 || (history[history.length - 1] !== typed && !historyPushed)) {
+              history.push(typed)
+            }
+            if (historyPushed) {
+              history[history.length - 1] = typed
+            }
+            execute(typed)
+            cursorPos = 0
+            typed = ''
+            dbgLog[dbgLog.length - 1] = ''
+            historyScroll = 0
+          } else if (isPrintable(e.keyCode)) {
+            if (cursorPos < typed.length) {
+              typed = typed.substring(0, cursorPos) + e.key + typed.substring(cursorPos)
+            } else {
+              typed = typed + e.key
+            }
+            cursorPos++
+            dbgLog[dbgLog.length - 1] = typed
+          } else if (controlToChar.has(e.key) && controlKeys.has(controlToChar.get(e.key))) {
+            controlKeys.get(controlToChar.get(e.key))(e)
+          }
+        },
+        execute: execute,
+        stdin: stdin,
+        stdout: stdin,
+        tick: () => {
+          if (!wasActive && dbgActive) {
+            dbgLog[dbgLog.length - 1] = typed
+            wasActive = true
+            lastKey = Date.now()
+          } else if (wasActive && !dbgActive) {
+            dbgLog[dbgLog.length - 1] = ''
+            wasActive = false
+          }
+          if (dbgActive && (Date.now() - lastKey) % 1000 < 500) {
+            // dbg(ctx.measureText(typed.substring(0, cursorPos)), height - 60, 4, 10)
+            let oldfill = ctx.fillStyle
+            ctx.fillStyle = 'rgb(128, 128, 128)'
+            if (stale) {
+              cursorLeft = ctx.measureText(typed.substring(0, cursorPos)).width
+              cursorWidth = ctx.measureText(cursorPos < typed.length ? typed[cursorPos] : 'M').width
+            }
+            ctx.fillRect(10 + cursorLeft, height - 58, cursorWidth, 11)
+            ctx.fillStyle = oldfill
+          }
+          if (!dbgActive && dbgTimes.length > 1) {
+            dbgTimes[dbgTimes.length - 1] = dbgTimes[dbgTimes.length - 2]
+          }
+        }
+      }
+    }
+  }
+  dbg = (...args) => {
+    let str = ''
+    for (let i = 0; i < args.length; i++) {
+      if (i > 0) {
+        str = str + ' '
+      }
+      if (typeof args[i] === 'string') {
+        str = str + args[i]
+      } else if (args[i] === undefined) {
+        str = str + 'undefined'
+      } else if (args[i] === null) {
+        str = str + 'null'
+      } else {
+        str = str + args[i].toString()
+      }
+    }
+    shell.stdin(str)
+  }
+  window.dbg = dbg
+  window.dbgTimes = dbgTimes
+  dbgProg = progs.sh()
+  shell = dbgProg
+  dbg('Hi!')
+
   let renderTick = function () {
     let entity
     let i
@@ -1873,11 +2333,32 @@
     }
 
     ctx.save()
-    ctx.setTransform(1, 0, 0, 1, 0, 0)
+    ctx.setTransform(density, 0, 0, density, 0, 0)
     ctx.fillStyle = 'white'
     i = hand.length
     while (i--) {
       ctx.fillText(boundKeys.get(i) + ': ' + hand[i].name, 75 + 125 * i, height - 20, 100)
+    }
+    let n = Date.now()
+    let life = 5000
+    i = dbgLog.length
+    ctx.globalAlpha = 1
+    let lineHeight = 10
+    ctx.font = '10px Droid Sans Mono'
+    dbgProg.tick && dbgProg.tick()
+    while (i--) {
+      let age = (n - dbgTimes[i]) / life
+      if (!dbgActive && age > 0.5) {
+        if (age > 1) {
+          break
+        }
+        ctx.globalAlpha = 1 - ((age - 0.5) * 2)
+      }
+      let y = height - 40 - (dbgLog.length - i) * lineHeight
+      ctx.fillText(dbgLog[i], 10, y)
+      if (y < 0) {
+        break
+      }
     }
     ctx.restore()
   }
@@ -1932,33 +2413,57 @@
   canvas.addEventListener('contextmenu', function (e) {
     e.preventDefault()
   }, false)
+  window.addEventListener('paste', function (e) {
+    console.log(e.clipboardData)
+    lastPaste = e.clipboardData.getData('text')
+  }, false)
   window.addEventListener('keydown', function (e) {
-    if (dbgProg !== null) {
-      dbgProg(e)
+    let name = bindings.get(e.keyCode)
+    if (dbgActive) {
+      if ((e.keyCode === 86 && e.ctrlKey) || (e.keyCode === 45 && e.shiftKey)) {
+        // special case for paste
+        setTimeout(function () {
+          dbgProg.input(e)
+        }, 0)
+        return
+      }
       e.preventDefault()
+      if (name === 'menu') {
+        dbgActive = false
+        return
+      }
+      dbgProg.input(e)
+      return false
+    }
+    if (name === 'console') {
+      dbgActive = true
       return
     }
-    let name = bindings.get(e.keyCode)
     if (typeof name !== undef && !held.get(name)) {
       pressed.set(name, true)
       held.set(name, true)
       needsReset.push(name)
       e.preventDefault()
+    } else if (e.keyCode === 8) {
+      e.preventDefault()
     }
   }, false)
   window.addEventListener('keyup', function (e) {
+    if (dbgActive) {
+      e.preventDefault()
+      return false
+    }
     let name = bindings.get(e.keyCode)
     if (typeof name !== undef) {
       held.set(name, false)
       released.set(name, true)
       needsReset.push(name)
       e.preventDefault()
+    } else {
+      dbg(e.keyCode, e.key, name, e)
     }
-    console.log(e.keyCode, name, e)
   }, false)
 
-  let ssaa = 1
-  let density = window.devicePixelRatio * ssaa
   window.addEventListener('load', function () {
     canvas.width = canvas.offsetWidth * density
     canvas.height = canvas.offsetHeight * density
