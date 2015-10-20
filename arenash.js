@@ -30,7 +30,7 @@
   }
   let bindings = map({
     'M1': 'shoot',
-    'M3': 'swap',
+    'M3': 'secondary',
     87: 'up', // w
     65: 'left', // a
     83: 'down', // s
@@ -47,7 +47,8 @@
     70: 'activate', // f
     16: 'shift', // shift
     32: 'hand', // space
-    192: 'console',
+    192: 'console', // might remove this
+    13: 'console',
     27: 'menu'
   })
   let keyNames = map({
@@ -1812,8 +1813,8 @@
 
   let width = 0
   let height = 0
-  let ssaa = 2
-  let density = window.devicePixelRatio * ssaa
+  let ssaa = 1
+  let density = ssaa
 
   let isPrintable = (keycode) => {
     return (keycode > 47 && keycode < 58) || // number keys
@@ -1824,12 +1825,13 @@
       (keycode > 218 && keycode < 223)    // [\]' (in order)
   }
 
-  let resolvePath = function (path, from, home) {
+  let resolvePath = function (path, from, env) {
     let split
     let i = 0
     let l
     let current = ''
     let dest
+    let home = env.has('HOME') ? env.get('HOME') : '/'
     if (path[0] === '~') {
       current = home || ''
       i = 1
@@ -1849,42 +1851,65 @@
     }
     return current || '/'
   }
+  // let parseFlags = function (args) {
+  //   let flags = Map()
+  // }
+  let makeCommandTree = function () {
+
+  }
   let getArgs = function (text) {
-    let inQuotes = 0
+    let inQuotes = -1
     let args = []
-    let current = null
+    let current = ''
     let ws = '\t '
-    let qt = ' \'"'
+    let qt = '\'"'
     let i
     let l = text.length
     let ch
+
+    // skip leading whitespace
     for (i = 0; i < l; i++) {
+      if (ws.indexOf(text[i]) === -1) {
+        break
+      }
+    }
+    for (; i < l; i++) {
       ch = text[i]
-      if (ch === '\\' && i + 1 < text.length && current !== null) {
+
+      // escape characters
+      if (ch === '\\' && i + 1 < text.length) {
         i = i + 1
         current = current + text[i]
         continue
       }
-      if (current === null) {
-        if (ws.indexOf(ch) === -1) {
-          inQuotes = Math.max(qt.indexOf(ch), 0)
-          if (!inQuotes) {
-            current = ch
-          } else {
-            current = ''
+
+      if (inQuotes === -1) {
+        // not in quotes
+        if (qt.indexOf(ch) !== -1) {
+          inQuotes = qt.indexOf(ch)
+          continue
+        }
+        if (ch === ' ') {
+          args.push(current)
+          current = ''
+          for (; i < l; i++) {
+            // skip whitespace
+            if (ws.indexOf(text[i]) === -1) {
+              i--
+              break
+            }
           }
+          continue
         }
       } else {
-        if ((!inQuotes && ws.indexOf(ch) !== -1) || (qt.indexOf(ch) === inQuotes)) {
-          args.push(current)
-          current = null
-          inQuotes = 0
-        } else {
-          current += ch
+        if (qt.indexOf(ch) === inQuotes) {
+          inQuotes = -1
+          continue
         }
       }
+      current = current + ch
     }
-    if (current) {
+    if (current !== '') {
       args.push(current)
     }
     return args
@@ -1900,75 +1925,6 @@
   let dbgTimes = [] // stores times for log entries, used for fading inactive logs
   let shell = null
   let files
-  files = (function () {
-    let f = {
-      '/': {
-        contents: ['/bin', '/home']
-      },
-      '/bin': {
-        contents: ['pwd', 'ls', 'export']
-      },
-      '/home': {
-        contents: []
-      },
-      'pwd': {
-        mode: 0b111,
-        exec: function (args, stdout, stderr, wd, env) {
-          stdout(wd)
-        }
-      },
-      'ls': {
-        mode: 0b111,
-        exec: function (args, stdout, stderr, wd, env) {
-          let dir = files.get(wd)
-          stdout(Array.from(dir.contents.keys()).map(getFilename).join('  '))
-        }
-      },
-      'export': {
-        mode: 0b111,
-        exec: function (args, stdout, stderr, wd, env) {
-          if (args.length === 1) {
-            for (let key of env.keys()) {
-              stdout(key + '=' + env.get(key))
-            }
-            return
-          }
-          let i = args[1].indexOf('=')
-          if (i === -1) {
-            return
-          }
-          env.set(args[1].substring(0, i), args[1].substring(i + 1))
-        }
-      }
-    }
-    let map = new Map()
-    let keys = Object.keys(f)
-    for (let key of keys) {
-      if (key[0] === '/') {
-        // directory
-        let m = new Map()
-        for (let o of f[key].contents) {
-          m.set(o, null)
-        }
-        map.set(key, {
-          contents: m
-        })
-      } else {
-        // file
-        map.set(key, f[key])
-      }
-    }
-    for (let key of keys) {
-      if (key[0] === '/') {
-        // directory
-        let m = map.get(key).contents
-        for (let o of m.keys()) {
-          m.set(o, map.get(o))
-        }
-      }
-    }
-    return map
-  }())
   let getFile = function (path) {
     let dirName = path.substring(0, path.lastIndexOf('/'))
     let fileName = path.substring(path.lastIndexOf('/') + 1)
@@ -1983,8 +1939,116 @@
       return dir.contents.get(fileName)
     }
   }
+  let getDir = function (path) {
+    return files.has(path) ? files.get(path) : null
+  }
+  files = new Map()
+  window.files = files
+  let addDirToIndex
+  addDirToIndex = (path, dir) => {
+    files.set(path, dir)
+    for (let key of dir.contents.keys()) {
+      if (dir.contents.get(key).hasOwnProperty('contents')) {
+        addDirToIndex((path !== '/' ? path + '/' : path) + key, dir.contents.get(key))
+      }
+    }
+  }
+  addDirToIndex('/', {
+    contents: map({
+      'bin': {
+        contents: map({
+          'pwd': {
+            mode: 0b111,
+            exec: function (args, stdout, stderr, wd, env) {
+              stdout(wd)
+            }
+          },
+          'ls': {
+            mode: 0b111,
+            exec: function (args, stdout, stderr, wd, env) {
+              let dir = getDir(wd)
+              let content = Array.from(dir.contents.keys())
+              if (content.length === 0) {
+                return
+              }
+              stdout(content.map(getFilename).join('  '))
+            }
+          },
+          'uname': {
+            mode: 0b111,
+            exec: function (args, stdout, stderr, wd, env) {
+              stdout('ashos')
+              // let flags = parseFlags(args)
+              // stdout(opts.join(' '))
+            }
+          },
+          'env': {
+            mode: 0b111,
+            exec: function (args, stdout, stderr, wd, env) {
+              for (let key of env.keys()) {
+                stdout(key + '=' + env.get(key))
+              }
+            }
+          },
+          'export': {
+            mode: 0b111,
+            exec: function (args, stdout, stderr, wd, env) {
+              if (args.length === 1) {
+                for (let key of env.keys()) {
+                  // TODO: consider making this more like real export output
+                  // not really useful without declare, though
+                  stdout(key + '=' + env.get(key))
+                }
+                return
+              }
+              let i = args[1].indexOf('=')
+              if (i === -1) {
+                return
+              }
+              env.set(args[1].substring(0, i), args[1].substring(i + 1))
+            }
+          },
+          'echo': {
+            mode: 0b111,
+            exec: function (args, stdout, stderr, wd, env) {
+              stdout(args.slice(1).join(' '))
+            }
+          },
+          'cat': {
+            mode: 0b111,
+            exec: function (args, stdout, stderr, wd, env) {
+              if (args.length === 1) {
+                stderr('TODO: switch process to cat for input or have some kind of input hook')
+                return
+              }
+              let file = getFile(resolvePath(args[1], wd, env))
+              if (file === null) {
+                stderr('cat: file not found')
+                return
+              }
+              if (!file.hasOwnProperty('data')) {
+                stderr('cat: cannot read file')
+                return
+              }
+              stdout(file.data)
+            }
+          }
+        })
+      },
+      'home': {
+        contents: map({
+          'test': {
+            mode: 0b001,
+            data: 'testing\none\ntwo'
+          }
+        })
+      }
+    })
+  })
+
   let progs = {
     sh: () => {
+      let shellArgs = ['-']
       let typed = ''
       let cursorPos = 0
       let wasActive = false
@@ -1999,43 +2063,166 @@
       let wd = environment.get('HOME')
       dbgLog.push('')
       dbgTimes.push(Date.now())
-      let stdin = (data) => {
-        dbgLog.push(data, dbgLog.pop())
-        dbgTimes.push(Date.now(), dbgTimes.pop())
+      let stdout = (data) => {
+        if (data.indexOf('\n') === -1) {
+          dbgLog.push(data, dbgLog.pop())
+          dbgTimes.push(Date.now(), dbgTimes.pop())
+        } else {
+          let lines = data.split('\n')
+          let time = Date.now()
+          for (let i = 0; i < lines.length; i++) {
+            dbgLog.push(lines[i], dbgLog.pop())
+            dbgTimes.push(time, dbgTimes.pop())
+          }
+        }
       }
+      let stdin = stdout
+      let stderr = stdout
       let history = []
       let historyScroll = 0
       let historyPushed = false
-      let execute = (script) => {
+      let subdata = ''
+      let _subout = function (data) {
+        subdata = data
+      }
+      // subout resets subdata and returns _subout which does the actual work
+      let subout = function (data) {
+        subdata = ''
+        return _subout
+      }
+      let functions = new Map()
+      let aliases = new Map()
+      let varChars = /[a-zA-Z0-9_]/
+      let execute
+      execute = (script, stdin, stdout, stderr, execArgs, interactive) => {
         let lines = script.split('\n')
         for (let i = 0; i < lines.length; i++) {
           let line = lines[i]
-          stdin(line)
+          if (interactive) {
+            stderr(line)
+          }
           while (line[line.length - 1] === '\\' && i < lines.length - 1) {
             // check for escaped newlines
             i++
-            stdin(lines[i])
+            if (interactive) {
+              stderr(lines[i])
+            }
             line = line.substring(0, line.length - 1) + ' ' + lines[i]
           }
 
+          // parse substitutions
+          if (line.indexOf('`') !== -1 || line.indexOf('$') !== -1) {
+            let parsed = ''
+            let inCommand = false
+            let inVar = false
+            let inSub = 0
+            let command = ''
+            let varSoFar = ''
+            let sub = ''
+            for (let j = 0; j < line.length; j++) {
+              if (line[j] === '\\' && j < line.length - 1) {
+                j = j + 1
+                if (inCommand) {
+                  command = command + line[j]
+                } else {
+                  parsed = parsed + line[j]
+                }
+                continue
+              }
+              if (line[j] === '$') {
+                if (j < line.length - 2 && line[j + 1] === '(') {
+                  if (inSub > 0) {
+                    sub = sub + '$('
+                  }
+                  inSub++
+                  j = j + 1
+                  continue
+                } else if (j < line.length - 1 && isNaN(line[j + 1])) {
+                  inVar = true
+                  continue
+                }
+              }
+              if (line[j] === ')' && inSub > 0) {
+                inSub--
+                if (inSub === 0) {
+                  dbg('sub:', sub)
+                  execute(sub, stdin, subout(), stderr, shellArgs, false)
+                  parsed = parsed + subdata
+                  continue
+                }
+              }
+              if (line[j] === '`') {
+                if (inCommand) {
+                  inCommand = false
+                  execute(command, stdin, subout(), stderr, shellArgs, false)
+                  parsed = parsed + subdata
+                } else {
+                  inCommand = true
+                }
+                continue
+              }
+              if (inVar) {
+                if (varChars.test(line[j])) {
+                  varSoFar = varSoFar + line[j]
+                  continue
+                } else {
+                  inVar = false
+                  let asInt = parseInt(varSoFar, 10)
+                  if (!isNaN(asInt) && asInt.toString() === varSoFar) {
+                    parsed = asInt < execArgs.length ? parsed + execArgs[asInt] : parsed
+                  } else {
+                    parsed = parsed + (environment.has(varSoFar) ? environment.get(varSoFar) : '')
+                  }
+                }
+              }
+              if (inCommand) {
+                command = command + line[j]
+                continue
+              }
+              if (inSub > 0) {
+                sub = sub + line[j]
+                continue
+              }
+              parsed = parsed + line[j]
+            }
+            if (inVar) {
+              let asInt = parseInt(varSoFar, 10)
+              if (!isNaN(asInt) && asInt.toString() === varSoFar) {
+                parsed = asInt < execArgs.length ? parsed + execArgs[asInt] : parsed
+              } else {
+                parsed = parsed + (environment.has(varSoFar) ? environment.get(varSoFar) : '')
+              }
+            }
+            if (inCommand || inSub > 0) {
+              dbg('TODO: take more lines of input')
+            }
+            line = parsed
+          }
+
           // parse line
+          // TODO: output redirection, complex scripting
           let args = getArgs(line)
           if (args.length > 0) {
             if (args[0].indexOf('/') !== -1) {
               // path
-              let resolved = resolvePath(args[0], wd, environment.get('HOME'))
+              let resolved = resolvePath(args[0], wd, environment)
               if (files.has(resolved)) {
                 // directory
-                stdin('-: ' + args[0] + ': Is a directory')
+                stderr('-: ' + args[0] + ': Is a directory')
                 return
               }
               let file = getFile(resolved)
               if (file !== null) {
-                if ((file.mode & 0b100) !== 0) {
-                  file.exec(args, stdin, stdin, wd, environment)
+                // if ((file.mode & 0b100) !== 0) {
+                if (file.hasOwnProperty('exec')) {
+                  file.exec(args, stdout, stderr, wd, environment)
                 } else {
-                  stdin('-: ' + args[0] + ': Is a file')
+                  // TODO: make new shell here instead of reusing?
+                  execute(file.data, stdin, stdout, stderr, args, false)
                 }
+                // } else {
+                //   stderr('-: ' + args[0] + ': Is a file')
+                // }
               }
               return
             }
@@ -2043,15 +2230,57 @@
             // builtin
             if (args[0] === 'cd') {
               if (args.length === 1) {
-                wd = resolvePath('~')
+                wd = resolvePath('~', wd, environment)
                 return
               }
-              let path = resolvePath(args[1], wd, environment.get('HOME'))
+              let path = resolvePath(args[1], wd, environment)
+              if (getFile(path) !== null) {
+                stderr('-: cd: ' + args[1] + ': Not a directory')
+                return
+              }
               if (!files.has(path)) {
-                stdin('-: cd: ' + args[1] + ': No such file or directory')
+                stderr('-: cd: ' + args[1] + ': No such file or directory')
                 return
               }
               wd = path
+              return
+            }
+
+            if (args[0] === 'function') {
+              let parts = /function (\w+) \{([^\}]*)\}/.exec(line)
+              functions.set(parts[1], parts[2])
+              return
+            }
+
+            if (args[0] === 'alias') {
+              if (args.length === 1) {
+                for (let key of aliases.keys()) {
+                  stdout('alias ' + key + '=\'' + aliases.get(key).join(' ') + '\'')
+                }
+                return
+              }
+              for (let arg = 1; arg < args.length; arg++) {
+                let i = args[arg].indexOf('=')
+                if (i === -1) {
+                  if (!aliases.has(args[arg])) {
+                    stdout('-: alias: ' + args[arg] + ': not found')
+                    continue
+                  }
+                  stdout('alias ' + args[arg] + '=\'' + aliases.get(args[arg]).join(' ') + '\'')
+                  continue
+                }
+                aliases.set(args[arg].substring(0, i), getArgs(args[arg].substring(i + 1)))
+                continue
+              }
+              return
+            }
+
+            if (aliases.has(args[0])) {
+              Array.prototype.splice.apply(args, [0, 1].concat(aliases.get(args[0])))
+            }
+
+            if (functions.has(args[0])) {
+              execute(functions.get(args[0]), stdin, stdout, stderr, args, false)
               return
             }
 
@@ -2059,51 +2288,46 @@
             let paths = environment.get('PATH').split(':')
             let found = false
             for (let path of paths) {
-              if (files.has(path)) {
-                let dir = files.get(path)
-                if (dir.contents.has(args[0])) {
-                  let file = dir.contents.get(args[0])
-                  if ((file.mode & 0b100) !== 0) {
-                    file.exec(args, stdin, stdin, wd, environment)
-                    found = true
-                    break
+              let file = getFile(path + '/' + args[0])
+              if (file !== null) {
+                if ((file.mode & 0b100) !== 0) {
+                  if (file.hasOwnProperty('exec')) {
+                    file.exec(args, stdout, stderr, wd, environment)
+                  } else {
+                    // TODO: make new shell here instead of reusing?
+                    execute(file.data, stdin, stdout, stderr, args, false)
                   }
+                  found = true
+                  break
                 }
               }
             }
             if (!found) {
-              stdin('-: ' + args[0] + ': command not found')
+              stdout('-: ' + args[0] + ': command not found')
             }
           }
         }
       }
+      let lastCtrl = null
       let controlKeys = map({
         'a': () => {
           cursorPos = 0
-          stale = true
         },
         'e': () => {
           cursorPos = typed.length
-          stale = true
         },
         'k': () => {
           clipboard = typed.substring(cursorPos, typed.length)
           typed = typed.substring(0, cursorPos)
-          stale = true
-          dbgLog[dbgLog.length - 1] = typed
         },
         'u': () => {
           clipboard = typed.substring(0, cursorPos)
           typed = typed.substring(cursorPos)
           cursorPos = 0
-          stale = true
-          dbgLog[dbgLog.length - 1] = typed
         },
         'y': () => {
           typed = typed.substring(0, cursorPos) + clipboard + typed.substring(cursorPos, typed.length)
           cursorPos = cursorPos + clipboard.length
-          stale = true
-          dbgLog[dbgLog.length - 1] = typed
         },
         'v': (e) => {
           if (e.key === 'Insert' && !e.shiftKey) {
@@ -2111,34 +2335,26 @@
           }
           typed = typed.substring(0, cursorPos) + lastPaste + typed.substring(cursorPos, typed.length)
           cursorPos = cursorPos + lastPaste.length
-          stale = true
-          dbgLog[dbgLog.length - 1] = typed
         },
         'f': () => {
           if (cursorPos < typed.length) {
             cursorPos = cursorPos + 1
-            stale = true
           }
         },
         'b': () => {
           if (cursorPos > 0) {
             cursorPos = cursorPos - 1
-            stale = true
           }
         },
         'd': () => {
           if (cursorPos < typed.length) {
             typed = typed.substring(0, cursorPos) + typed.substring(cursorPos + 1)
-            stale = true
-            dbgLog[dbgLog.length - 1] = typed
           }
         },
         'h': () => {
           if (cursorPos > 0) {
             cursorPos = cursorPos - 1
-            stale = true
             typed = typed.substring(0, cursorPos) + typed.substring(cursorPos + 1)
-            dbgLog[dbgLog.length - 1] = typed
           }
         },
         'p': () => {
@@ -2150,18 +2366,14 @@
             }
             historyScroll = historyScroll + 1
             typed = history[history.length - historyScroll]
-            dbgLog[dbgLog.length - 1] = typed
             cursorPos = typed.length
-            stale = true
           }
         },
         'n': () => {
           if (historyScroll > 1) {
             historyScroll = historyScroll - 1
             typed = history[history.length - historyScroll]
-            dbgLog[dbgLog.length - 1] = typed
             cursorPos = typed.length
-            stale = true
           }
         },
         'l': () => {
@@ -2172,12 +2384,34 @@
         't': () => {
           if (cursorPos > 0) {
             if (cursorPos < typed.length) {
-              typed = typed.substring(0, cursorPos - 1) + typed[cursorPos + 1] + typed[cursorPos] + typed.substring(cursorPos + 1)
+              typed = typed.substring(0, cursorPos - 1) + typed[cursorPos] + typed[cursorPos - 1] + typed.substring(cursorPos + 1)
               dbgLog[dbgLog.length - 1] = typed
-              stale = true
+              cursorPos = cursorPos + 1
             } else {
               typed = typed.substring(0, cursorPos - 2) + typed[cursorPos - 1] + typed[cursorPos - 2]
             }
+          }
+        },
+        'w': () => {
+          let ws = ' \t \n'
+          if (cursorPos > 0) {
+            let deleteTo = cursorPos - 1
+            while (deleteTo > 0 && ws.indexOf(typed[deleteTo]) !== -1) {
+              deleteTo = deleteTo - 1
+            }
+            while (deleteTo > 0 && ws.indexOf(typed[deleteTo]) === -1) {
+              deleteTo = deleteTo - 1
+            }
+            if (deleteTo > 0) {
+              deleteTo = deleteTo + 1
+            }
+            if (lastCtrl !== 'w') {
+              clipboard = typed.substring(deleteTo, cursorPos)
+            } else {
+              clipboard = typed.substring(deleteTo, cursorPos) + clipboard
+            }
+            typed = typed.substring(0, deleteTo) + typed.substring(cursorPos)
+            cursorPos = deleteTo
           }
         }
       })
@@ -2196,9 +2430,13 @@
       return {
         input: (e) => {
           lastKey = Date.now()
+          if (!e.ctrlKey) {
+            lastCtrl = null
+          }
           if (e.ctrlKey) {
             if (controlKeys.has(e.key)) {
               controlKeys.get(e.key)(e)
+              lastCtrl = e.key
             }
           } else if (e.keyCode === 13) {
             if (history.length === 0 || (history[history.length - 1] !== typed && !historyPushed)) {
@@ -2207,7 +2445,11 @@
             if (historyPushed) {
               history[history.length - 1] = typed
             }
-            execute(typed)
+            if (typed.length === 0) {
+              dbgActive = false
+            } else {
+              execute(typed, stdin, stdout, stderr, shellArgs, true)
+            }
             cursorPos = 0
             typed = ''
             dbgLog[dbgLog.length - 1] = ''
@@ -2223,6 +2465,7 @@
           } else if (controlToChar.has(e.key) && controlKeys.has(controlToChar.get(e.key))) {
             controlKeys.get(controlToChar.get(e.key))(e)
           }
+          stale = true
         },
         execute: execute,
         stdin: stdin,
@@ -2241,8 +2484,10 @@
             let oldfill = ctx.fillStyle
             ctx.fillStyle = 'rgb(128, 128, 128)'
             if (stale) {
+              dbgLog[dbgLog.length - 1] = typed
               cursorLeft = ctx.measureText(typed.substring(0, cursorPos)).width
               cursorWidth = ctx.measureText(cursorPos < typed.length ? typed[cursorPos] : 'M').width
+              stale = false
             }
             ctx.fillRect(10 + cursorLeft, height - 58, cursorWidth, 11)
             ctx.fillStyle = oldfill
@@ -2345,7 +2590,7 @@
     ctx.globalAlpha = 1
     let lineHeight = 10
     ctx.font = '10px Droid Sans Mono'
-    dbgProg.tick && dbgProg.tick()
+    dbgProg.tick !== null && dbgProg.tick()
     while (i--) {
       let age = (n - dbgTimes[i]) / life
       if (!dbgActive && age > 0.5) {
