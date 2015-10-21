@@ -2644,7 +2644,6 @@
           } else if (lastKey === 'Tab') {
             stdout(dbgDesc + typed)
             stdout(matches.join('  '))
-            stdout('')
           } else if (matches.length > 1) {
             let checking = fn.length
             let going = true
