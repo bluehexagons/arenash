@@ -2642,8 +2642,10 @@
             typed = escaped.substring(0, wordStart + 1) + matches[0] + typed.substring(cursorPos)
             cursorPos = wordStart + 1 + matches[0].length
           } else if (lastKey === 'Tab') {
-            stdout(dbgDesc + typed)
-            stdout(matches.join('  '))
+            if (matches > 0) {
+              stdout(dbgDesc + typed)
+              stdout(matches.join('  '))
+            }
           } else if (matches.length > 1) {
             let checking = fn.length
             let going = true
