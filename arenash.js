@@ -1921,11 +1921,35 @@
   window.getArgs = getArgs
   let dbgActive = false
   let dbgProg = null // program to send keyboard input to
+  let dbgStack = []
+  let pushProg = function (prog) {
+    dbgStack.push(dbgProg)
+    dbgProg = prog
+  }
+  let dbgInputStack = []
+  let popProg = function () {
+    dbgProg = dbgStack.pop()
+    dbgInputStack.pop()
+  }
+  let dbgStdin = function (callback) {
+    dbgInputStack.push(callback)
+  }
   let dbgLog = [] // scrollback
+  let dbgPrompt = ''
+  let cursorPos = 0
+  let cursorY = 0
+  let lastKey = 0
+  let lineHeight = 10
+  let cursorLeft = 0
+  let cursorWidth = 0
+  let stale = true
+
+  window.dbgLog = dbgLog
   let dbgTimes = [] // stores times for log entries, used for fading inactive logs
   let shell = null
   let files
-  let getFile = function (path) {
+  let getFile
+  getFile = function (path) {
     let dirName = path.substring(0, path.lastIndexOf('/'))
     let fileName = path.substring(path.lastIndexOf('/') + 1)
     if (path[0] !== '/' || !files.has(dirName)) {
@@ -1936,9 +1960,11 @@
     if (!dir.contents.has(fileName)) {
       return null
     } else {
-      return dir.contents.get(fileName)
+      let file = dir.contents.get(fileName)
+      return file.hasOwnProperty('link') ? getFile(file.link) : file
     }
   }
+  window.getFile = getFile
   let getDir = function (path) {
     return files.has(path) ? files.get(path) : null
   }
@@ -1953,6 +1979,15 @@
       }
     }
   }
+  let Environment = class extends Map {
+    get (key) {
+      if (this.has(key)) {
+        return super.get(key)
+      }
+      return ''
+    }
+  }
+  let progs
   addDirToIndex('/', {
     contents: map({
       'bin': {
@@ -1977,7 +2012,7 @@
           'uname': {
             mode: 0b111,
             exec: function (args, stdout, stderr, wd, env) {
-              stdout('ashos')
+              stdout('ashos aosh')
               // let flags = parseFlags(args)
               // stdout(opts.join(' '))
             }
@@ -2008,17 +2043,82 @@
               env.set(args[1].substring(0, i), args[1].substring(i + 1))
             }
           },
+          'unset': {
+            mode: 0b111,
+            exec: function (args, stdout, stderr, wd, env) {
+              for (let i = 1; i < args.length; i++) {
+                if (env.has(args[i])) {
+                  // not really necessary to have this wrapping since we don't do anything in an else case
+                  env.delete(args[i])
+                }
+              }
+            }
+          },
           'echo': {
             mode: 0b111,
             exec: function (args, stdout, stderr, wd, env) {
               stdout(args.slice(1).join(' '))
             }
           },
-          'cat': {
+          'aosh': {
             mode: 0b111,
             exec: function (args, stdout, stderr, wd, env) {
               if (args.length === 1) {
-                stderr('TODO: switch process to cat for input or have some kind of input hook')
+                pushProg(progs.sh(dbgStdin, stdout, stderr, wd, new Environment(env), true))
+                return
+              }
+              let file = getFile(resolvePath(args[1], wd, env))
+              if (file !== null && file.hasOwnProperty('data')) {
+                let prog = progs.sh(dbgStdin, stdout, stderr, wd, new Environment(env), false)
+                prog.execute(file.data, dbgStdin, stdout, stderr, args, false)
+              } else {
+                stderr('File not found')
+              }
+            }
+          },
+          'sh': {
+            mode: 0b111,
+            link: '/bin/aosh'
+          },
+          'cat': {
+            mode: 0b111,
+            prog: function (args, stdin, stdout, stderr, wd, env) {
+              let typed = ''
+              let input
+              input = (e) => {
+                stdin(input)
+                if (e.ctrlKey && e.key === 'd') {
+                  if (typed !== '') {
+                    stdout(typed)
+                  }
+                  popProg()
+                  return
+                }
+                if (e.key === 'Backspace') {
+                  typed = typed.substring(0, typed.length - 1)
+                  return
+                }
+                if (e.key === 'Enter') {
+                  stdout(typed + '\n')
+                  typed = ''
+                  cursorPos = 0
+                  dbgPrompt = typed
+                } else if (isPrintable(e.keyCode)) {
+                  typed = typed + e.key
+                  cursorPos = cursorPos + e.key.length
+                  dbgPrompt = typed
+                }
+                lastKey = Date.now()
+                stale = true
+              }
+              stdin(input)
+              return {
+              }
+            },
+            exec: function (args, stdout, stderr, wd, env) {
+              if (args.length === 1) {
+                // TODO: switch process to cat for input or have some kind of input hook')
+                pushProg(this.prog(args, dbgStdin, stdout, stderr, wd, env))
                 return
               }
               let file = getFile(resolvePath(args[1], wd, env))
@@ -2037,56 +2137,61 @@
       },
       'home': {
         contents: map({
+          'inventory': {
+            contents: map({
+
+            })
+          },
+          'equipment': {
+            contents: map({
+
+            })
+          },
           'test': {
             mode: 0b001,
-            data: 'testing\none\ntwo'
+            data: `
+            echo hello friend
+            echo i am test script
+            `
+          },
+          '.aoshrc': {
+            mode: 0b001,
+            data: `
+            alias inventory='cd $HOME/inventory'
+            alias equipment='cd $HOME/equipment'
+            `
           }
         })
       }
     })
   })
 
-  let progs = {
-    sh: () => {
+  progs = {
+    sh: (stdin, stdout, stderr, wd, environment, interactive) => {
       let shellArgs = ['-']
       let typed = ''
-      let cursorPos = 0
-      let wasActive = false
-      let cursorLeft = 0
-      let cursorWidth = 0
-      let stale = true
+      // let cursorPos = 0
       let clipboard = ''
-      let lastKey = 0
-      let environment = new Map()
+      environment = environment || new Environment()
       environment.set('PATH', '/bin')
       environment.set('HOME', '/home')
-      let wd = environment.get('HOME')
-      dbgLog.push('')
-      dbgTimes.push(Date.now())
-      let stdout = (data) => {
-        if (data.indexOf('\n') === -1) {
-          dbgLog.push(data, dbgLog.pop())
-          dbgTimes.push(Date.now(), dbgTimes.pop())
-        } else {
-          let lines = data.split('\n')
-          let time = Date.now()
-          for (let i = 0; i < lines.length; i++) {
-            dbgLog.push(lines[i], dbgLog.pop())
-            dbgTimes.push(time, dbgTimes.pop())
-          }
-        }
+      wd = wd || environment.get('HOME')
+      // note: make sure that dbgLog always has an entry in it
+      // dbgLog.push('')
+      // dbgTimes.push(Date.now())
+      // let stdin = stdout
+      if (stderr === null) {
+        stderr = stdout
       }
-      let stdin = stdout
-      let stderr = stdout
       let history = []
       let historyScroll = 0
       let historyPushed = false
       let subdata = ''
       let _subout = function (data) {
-        subdata = data
+        subdata = subdata + data
       }
       // subout resets subdata and returns _subout which does the actual work
-      let subout = function (data) {
+      let subout = function () {
         subdata = ''
         return _subout
       }
@@ -2098,6 +2203,9 @@
         let lines = script.split('\n')
         for (let i = 0; i < lines.length; i++) {
           let line = lines[i]
+          if (line === '') {
+            continue
+          }
           if (interactive) {
             stderr(line)
           }
@@ -2109,7 +2217,6 @@
             }
             line = line.substring(0, line.length - 1) + ' ' + lines[i]
           }
-
           // parse substitutions
           if (line.indexOf('`') !== -1 || line.indexOf('$') !== -1) {
             let parsed = ''
@@ -2209,7 +2316,7 @@
               if (files.has(resolved)) {
                 // directory
                 stderr('-: ' + args[0] + ': Is a directory')
-                return
+                continue
               }
               let file = getFile(resolved)
               if (file !== null) {
@@ -2224,40 +2331,51 @@
                 //   stderr('-: ' + args[0] + ': Is a file')
                 // }
               }
-              return
+              continue
             }
 
             // builtin
+            if (aliases.has(args[0])) {
+              Array.prototype.splice.apply(args, [0, 1].concat(aliases.get(args[0])))
+            }
+
             if (args[0] === 'cd') {
               if (args.length === 1) {
                 wd = resolvePath('~', wd, environment)
-                return
+                continue
               }
               let path = resolvePath(args[1], wd, environment)
               if (getFile(path) !== null) {
                 stderr('-: cd: ' + args[1] + ': Not a directory')
-                return
+                continue
               }
               if (!files.has(path)) {
                 stderr('-: cd: ' + args[1] + ': No such file or directory')
-                return
+                continue
               }
               wd = path
-              return
-            }
-
-            if (args[0] === 'function') {
-              let parts = /function (\w+) \{([^\}]*)\}/.exec(line)
+              continue
+            } else if (args[0] === 'exit') {
+              if (dbgStack.length > 1) {
+                popProg()
+              } else {
+                dbgActive = false
+              }
+              continue
+            } else if (args[0] === 'function') {
+              let parts = /function ([^\{]+) \{([^\}]*)\}/.exec(line)
+              if (parts === null) {
+                stderr('function: syntax error')
+                continue
+              }
               functions.set(parts[1], parts[2])
-              return
-            }
-
-            if (args[0] === 'alias') {
+              continue
+            } else if (args[0] === 'alias') {
               if (args.length === 1) {
                 for (let key of aliases.keys()) {
                   stdout('alias ' + key + '=\'' + aliases.get(key).join(' ') + '\'')
                 }
-                return
+                continue
               }
               for (let arg = 1; arg < args.length; arg++) {
                 let i = args[arg].indexOf('=')
@@ -2272,16 +2390,12 @@
                 aliases.set(args[arg].substring(0, i), getArgs(args[arg].substring(i + 1)))
                 continue
               }
-              return
-            }
-
-            if (aliases.has(args[0])) {
-              Array.prototype.splice.apply(args, [0, 1].concat(aliases.get(args[0])))
+              continue
             }
 
             if (functions.has(args[0])) {
               execute(functions.get(args[0]), stdin, stdout, stderr, args, false)
-              return
+              continue
             }
 
             // bin
@@ -2349,6 +2463,8 @@
         'd': () => {
           if (cursorPos < typed.length) {
             typed = typed.substring(0, cursorPos) + typed.substring(cursorPos + 1)
+          } else if (typed === '') {
+            dbgActive = false
           }
         },
         'h': () => {
@@ -2385,7 +2501,7 @@
           if (cursorPos > 0) {
             if (cursorPos < typed.length) {
               typed = typed.substring(0, cursorPos - 1) + typed[cursorPos] + typed[cursorPos - 1] + typed.substring(cursorPos + 1)
-              dbgLog[dbgLog.length - 1] = typed
+              dbgPrompt = typed
               cursorPos = cursorPos + 1
             } else {
               typed = typed.substring(0, cursorPos - 2) + typed[cursorPos - 1] + typed[cursorPos - 2]
@@ -2427,75 +2543,66 @@
         'End': 'e',
         'Insert': 'V'
       })
-      return {
-        input: (e) => {
-          lastKey = Date.now()
-          if (!e.ctrlKey) {
-            lastCtrl = null
+      let input
+      input = (e) => {
+        stdin(input)
+        lastKey = Date.now()
+        if (!e.ctrlKey) {
+          lastCtrl = null
+        }
+        if (e.ctrlKey) {
+          if (controlKeys.has(e.key)) {
+            controlKeys.get(e.key)(e)
+            lastCtrl = e.key
           }
-          if (e.ctrlKey) {
-            if (controlKeys.has(e.key)) {
-              controlKeys.get(e.key)(e)
-              lastCtrl = e.key
-            }
-          } else if (e.keyCode === 13) {
-            if (history.length === 0 || (history[history.length - 1] !== typed && !historyPushed)) {
-              history.push(typed)
-            }
-            if (historyPushed) {
-              history[history.length - 1] = typed
-            }
-            if (typed.length === 0) {
-              dbgActive = false
-            } else {
-              execute(typed, stdin, stdout, stderr, shellArgs, true)
-            }
-            cursorPos = 0
-            typed = ''
-            dbgLog[dbgLog.length - 1] = ''
-            historyScroll = 0
-          } else if (isPrintable(e.keyCode)) {
-            if (cursorPos < typed.length) {
-              typed = typed.substring(0, cursorPos) + e.key + typed.substring(cursorPos)
-            } else {
-              typed = typed + e.key
-            }
-            cursorPos++
-            dbgLog[dbgLog.length - 1] = typed
-          } else if (controlToChar.has(e.key) && controlKeys.has(controlToChar.get(e.key))) {
-            controlKeys.get(controlToChar.get(e.key))(e)
+        } else if (e.keyCode === 13) {
+          if (history.length === 0 || (history[history.length - 1] !== typed && !historyPushed)) {
+            history.push(typed)
           }
-          stale = true
-        },
-        execute: execute,
-        stdin: stdin,
-        stdout: stdin,
-        tick: () => {
-          if (!wasActive && dbgActive) {
-            dbgLog[dbgLog.length - 1] = typed
-            wasActive = true
-            lastKey = Date.now()
-          } else if (wasActive && !dbgActive) {
-            dbgLog[dbgLog.length - 1] = ''
-            wasActive = false
+          if (historyPushed) {
+            history[history.length - 1] = typed
           }
-          if (dbgActive && (Date.now() - lastKey) % 1000 < 500) {
-            // dbg(ctx.measureText(typed.substring(0, cursorPos)), height - 60, 4, 10)
-            let oldfill = ctx.fillStyle
-            ctx.fillStyle = 'rgb(128, 128, 128)'
-            if (stale) {
-              dbgLog[dbgLog.length - 1] = typed
-              cursorLeft = ctx.measureText(typed.substring(0, cursorPos)).width
-              cursorWidth = ctx.measureText(cursorPos < typed.length ? typed[cursorPos] : 'M').width
-              stale = false
-            }
-            ctx.fillRect(10 + cursorLeft, height - 58, cursorWidth, 11)
-            ctx.fillStyle = oldfill
+          cursorPos = 0
+          dbgPrompt = ''
+          historyScroll = 0
+          if (typed.length === 0) {
+            dbgActive = false
+          } else {
+            execute(typed, stdin, stdout, stderr, shellArgs, true)
           }
-          if (!dbgActive && dbgTimes.length > 1) {
-            dbgTimes[dbgTimes.length - 1] = dbgTimes[dbgTimes.length - 2]
+          typed = ''
+        } else if (isPrintable(e.keyCode)) {
+          if (cursorPos < typed.length) {
+            typed = typed.substring(0, cursorPos) + e.key + typed.substring(cursorPos)
+          } else {
+            typed = typed + e.key
+          }
+          cursorPos++
+          dbgPrompt = typed
+        } else if (controlToChar.has(e.key) && controlKeys.has(controlToChar.get(e.key))) {
+          controlKeys.get(controlToChar.get(e.key))(e)
+        }
+
+        dbgPrompt = typed
+        stale = true
+      }
+      stdin(input)
+      /* if (interactive) {
+        stdout('motd')
+      } */
+      if (environment.has('HOME')) {
+        if (interactive) {
+          let file = getFile(environment.get('HOME') + '/.aoshrc')
+          if (file !== null) {
+            execute(getFile(environment.get('HOME') + '/.aoshrc').data, stdin, stdout, stderr, shellArgs, false)
           }
         }
+      }
+      return {
+        execute: execute,
+        stdin: stdin,
+        stdout: stdout,
+        stderr: stderr
       }
     }
   }
@@ -2515,13 +2622,41 @@
         str = str + args[i].toString()
       }
     }
-    shell.stdin(str)
+    shell.stdout(str)
   }
   window.dbg = dbg
   window.dbgTimes = dbgTimes
-  dbgProg = progs.sh()
+  let dbgStdout = (data) => {
+    if (data.indexOf('\n') === -1) {
+      dbgLog.push(data)
+      dbgTimes.push(Date.now())
+    } else {
+      let lines = data.split('\n')
+      let time = Date.now()
+      for (let i = 0; i < lines.length; i++) {
+        dbgLog.push(lines[i])
+        dbgTimes.push(time)
+      }
+    }
+  }
+  pushProg(progs.sh(dbgStdin, dbgStdout, dbgStdout, null, null, true))
   shell = dbgProg
   dbg('Hi!')
+
+  let promptTick = () => {
+    if (dbgActive && (Date.now() - lastKey) % 1000 < 500) {
+      // dbg(ctx.measureText(typed.substring(0, cursorPos)), height - 60, 4, 10)
+      let oldfill = ctx.fillStyle
+      ctx.fillStyle = 'rgb(128, 128, 128)'
+      if (stale) {
+        cursorLeft = ctx.measureText(dbgPrompt.substring(0, cursorPos)).width
+        cursorWidth = ctx.measureText(cursorPos < dbgPrompt.length ? dbgPrompt[cursorPos] : 'M').width
+        stale = false
+      }
+      ctx.fillRect(10 + cursorLeft, height - 58 - lineHeight * cursorY, cursorWidth, 11)
+      ctx.fillStyle = oldfill
+    }
+  }
 
   let renderTick = function () {
     let entity
@@ -2586,11 +2721,22 @@
     }
     let n = Date.now()
     let life = 5000
-    i = dbgLog.length
     ctx.globalAlpha = 1
-    let lineHeight = 10
     ctx.font = '10px Droid Sans Mono'
-    dbgProg.tick !== null && dbgProg.tick()
+    if (dbgProg.hasOwnProperty('tick')) {
+      if (dbgProg !== null) {
+        dbgProg.tick()
+      }
+    } else {
+      promptTick()
+    }
+    let promptLength = 0
+    if (dbgActive) {
+      promptLength = 1
+      let y = height - 40 - (1) * lineHeight
+      ctx.fillText(dbgPrompt, 10, y)
+    }
+    i = dbgLog.length
     while (i--) {
       let age = (n - dbgTimes[i]) / life
       if (!dbgActive && age > 0.5) {
@@ -2599,7 +2745,8 @@
         }
         ctx.globalAlpha = 1 - ((age - 0.5) * 2)
       }
-      let y = height - 40 - (dbgLog.length - i) * lineHeight
+      // add 1 to the row to offset from prompt line
+      let y = height - 40 - (dbgLog.length - i + promptLength) * lineHeight
       ctx.fillText(dbgLog[i], 10, y)
       if (y < 0) {
         break
@@ -2668,7 +2815,8 @@
       if ((e.keyCode === 86 && e.ctrlKey) || (e.keyCode === 45 && e.shiftKey)) {
         // special case for paste
         setTimeout(function () {
-          dbgProg.input(e)
+          // dbgProg.input(e)
+          dbgInputStack.pop()(e)
         }, 0)
         return
       }
@@ -2677,11 +2825,13 @@
         dbgActive = false
         return
       }
-      dbgProg.input(e)
+      // dbgProg.input(e)
+      dbgInputStack.pop()(e)
       return false
     }
     if (name === 'console') {
       dbgActive = true
+      lastKey = Date.now()
       return
     }
     if (typeof name !== undef && !held.get(name)) {
