@@ -1936,9 +1936,10 @@
   }
   let dbgLog = [] // scrollback
   let dbgPrompt = ''
+  let dbgDesc = '$ '
   let cursorPos = 0
   let cursorY = 0
-  let lastKey = 0
+  let lastKeyPress = 0
   let lineHeight = 10
   let cursorLeft = 0
   let cursorWidth = 0
@@ -1948,6 +1949,12 @@
   let dbgTimes = [] // stores times for log entries, used for fading inactive logs
   let shell = null
   let files
+  /* let wildcard = function (wildcard) {
+    let restr = wildcard.replace(/[{}()+.,\\^$|#\s]/g, '\\$&')
+  }
+  let matchObjects = function (path, files, directories) {
+    let parts = path.split('/')
+  } */
   let getFile
   getFile = function (path) {
     let dirName = path.substring(0, path.lastIndexOf('/'))
@@ -1961,6 +1968,9 @@
       return null
     } else {
       let file = dir.contents.get(fileName)
+      if (file.hasOwnProperty('contents')) {
+        return null
+      }
       return file.hasOwnProperty('link') ? getFile(file.link) : file
     }
   }
@@ -2108,7 +2118,7 @@
                   cursorPos = cursorPos + e.key.length
                   dbgPrompt = typed
                 }
-                lastKey = Date.now()
+                lastKeyPress = Date.now()
                 stale = true
               }
               stdin(input)
@@ -2142,7 +2152,7 @@
 
             })
           },
-          'equipment': {
+          'e qui pme nt': {
             contents: map({
 
             })
@@ -2207,7 +2217,7 @@
             continue
           }
           if (interactive) {
-            stderr(line)
+            stderr(dbgDesc + line)
           }
           while (line[line.length - 1] === '\\' && i < lines.length - 1) {
             // check for escaped newlines
@@ -2423,6 +2433,7 @@
         }
       }
       let lastCtrl = null
+      let lastKey = ''
       let controlKeys = map({
         'a': () => {
           cursorPos = 0
@@ -2529,6 +2540,133 @@
             typed = typed.substring(0, deleteTo) + typed.substring(cursorPos)
             cursorPos = deleteTo
           }
+        },
+        '_Tab': () => {
+          let wb = '\'" \t\n=:$()|<>&'
+          let escaped = ''
+          let filtered = ''
+
+          let quoted = -1
+          let qt = '"\''
+          let c = cursorPos
+          for (let i = 0; i < cursorPos; i++) {
+            if (typed[i] === '\\' && i < cursorPos - 1) {
+              escaped = escaped + typed[i] + typed[i + 1]
+              filtered = filtered + '__'
+              i++
+              c++
+              continue
+            }
+            if (quoted !== -1) {
+              if (qt.indexOf(typed[i]) === quoted) {
+                quoted = -1
+              }
+              escaped = escaped + typed[i]
+              filtered = filtered + '_'
+              continue
+            } else if (qt.indexOf(typed[i]) !== -1) {
+              quoted = qt.indexOf(typed[i])
+              escaped = escaped + typed[i]
+              filtered = filtered + '_'
+              continue
+            }
+            if (wb.indexOf(typed[i]) !== -1) {
+              escaped = escaped + typed[i]
+              filtered = filtered + ' '
+              continue
+            }
+            escaped = escaped + typed[i]
+            filtered = filtered + '_'
+          }
+          let wordStart = filtered.lastIndexOf(' ', c)
+          let arg = escaped.substring(wordStart + 1, c)
+          if (quoted !== -1) {
+            arg = arg + qt[quoted]
+          }
+
+          let fn = arg
+          let matches = []
+          if (wordStart !== -1 && escaped[wordStart] === '$') {
+            // environment variables
+            for (let key of environment.keys()) {
+              if (key.startsWith(arg)) {
+                matches.push(key)
+              }
+            }
+          } else {
+            let splitAt = arg.lastIndexOf('/')
+            let dirn = wd
+            fn = arg.replace(/\\/g, '')
+            if (quoted !== -1) {
+              fn = fn.substring(1, fn.length - 1)
+            }
+            if (splitAt !== -1) {
+              // path
+              dirn = fn.substring(0, fn.lastIndexOf('/'))
+              fn = fn.substring(fn.lastIndexOf('/') + 1)
+            } else {
+              // go through path
+              let paths = environment.get('PATH').split(':')
+              for (let path of paths) {
+                let pathDir = getDir(path)
+                if (pathDir === null) {
+                  continue
+                }
+                for (let objName of pathDir.contents.keys()) {
+                  if (objName.startsWith(fn)) {
+                    matches.push(objName)
+                  }
+                }
+              }
+            }
+            let dir = getDir(resolvePath(dirn, wd, environment))
+            if (dir !== null) {
+              for (let objName of dir.contents.keys()) {
+                if (objName.startsWith(fn)) {
+                  if (dirn !== wd) {
+                    matches.push(dirn + '/' + objName)
+                  } else {
+                    matches.push(objName)
+                  }
+                }
+              }
+            }
+          }
+
+          if (matches.length === 1) {
+            if (quoted === -1) {
+              matches[0] = matches[0].replace(/ /g, '\\ ') + ' '
+            } else {
+              matches[0] = qt[quoted] + matches[0] + qt[quoted] + ' '
+            }
+            typed = escaped.substring(0, wordStart + 1) + matches[0] + typed.substring(cursorPos)
+            cursorPos = wordStart + 1 + matches[0].length
+          } else if (lastKey === 'Tab') {
+            stdout(matches.join('  '))
+          } else if (matches.length > 1) {
+            let checking = fn.length
+            let going = true
+            while (going && checking < matches[0].length) {
+              for (let i = 0; i < matches.length; i++) {
+                if (checking >= matches[i].length || matches[i][checking] !== matches[0][checking]) {
+                  going = false
+                  break
+                }
+              }
+              checking++
+            }
+            checking--
+            let best = matches[0].substring(0, checking)
+            if (quoted === -1) {
+              best = best.replace(/ /g, '\\ ')
+            } else {
+              best = qt[quoted] + best
+            }
+            typed = escaped.substring(0, wordStart + 1) + best + typed.substring(cursorPos)
+            cursorPos = wordStart + 1 + best.length
+          }
+          // typed = escaped.substring(0, wordStart + 1) + arg + typed.substring(cursorPos)
+          // console.log(escaped, filtered, arg)
         }
       })
       controlKeys.set('V', controlKeys.get('v'))
@@ -2541,12 +2679,13 @@
         'ArrowDown': 'n',
         'Home': 'a',
         'End': 'e',
-        'Insert': 'V'
+        'Insert': 'V',
+        'Tab': '_Tab' // kind of a hacky workaround.. this map should probably just hold functions
       })
       let input
       input = (e) => {
         stdin(input)
-        lastKey = Date.now()
+        lastKeyPress = Date.now()
         if (!e.ctrlKey) {
           lastCtrl = null
         }
@@ -2581,7 +2720,10 @@
           dbgPrompt = typed
         } else if (controlToChar.has(e.key) && controlKeys.has(controlToChar.get(e.key))) {
           controlKeys.get(controlToChar.get(e.key))(e)
+          lastCtrl = e.key
         }
+
+        lastKey = e.key
 
         dbgPrompt = typed
         stale = true
@@ -2644,12 +2786,12 @@
   dbg('Hi!')
 
   let promptTick = () => {
-    if (dbgActive && (Date.now() - lastKey) % 1000 < 500) {
+    if (dbgActive && (Date.now() - lastKeyPress) % 1000 < 500) {
       // dbg(ctx.measureText(typed.substring(0, cursorPos)), height - 60, 4, 10)
       let oldfill = ctx.fillStyle
       ctx.fillStyle = 'rgb(128, 128, 128)'
       if (stale) {
-        cursorLeft = ctx.measureText(dbgPrompt.substring(0, cursorPos)).width
+        cursorLeft = ctx.measureText(dbgDesc + dbgPrompt.substring(0, cursorPos)).width
         cursorWidth = ctx.measureText(cursorPos < dbgPrompt.length ? dbgPrompt[cursorPos] : 'M').width
         stale = false
       }
@@ -2734,7 +2876,7 @@
     if (dbgActive) {
       promptLength = 1
       let y = height - 40 - (1) * lineHeight
-      ctx.fillText(dbgPrompt, 10, y)
+      ctx.fillText(dbgDesc + dbgPrompt, 10, y)
     }
     i = dbgLog.length
     while (i--) {
@@ -2831,7 +2973,7 @@
     }
     if (name === 'console') {
       dbgActive = true
-      lastKey = Date.now()
+      lastKeyPress = Date.now()
       return
     }
     if (typeof name !== undef && !held.get(name)) {
