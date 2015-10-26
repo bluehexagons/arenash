@@ -5,8 +5,13 @@
   let mat3 = window.mat3
   let mat4 = window.mat4
   let requestAnimationFrame = window.requestAnimationFrame
-  let lastPaste = null
+  let localStorage = window.localStorage
 
+  const CODE_STRING = 0
+  const EOF = -1
+  const CODE_KEYBOARD = -2
+
+  let lastPaste = ''
   let dbg
   let canvas = document.createElement('canvas')
   let ctx = canvas.getContext('2d')
@@ -20,63 +25,52 @@
     let keys = Object.keys(o)
     let m = new Map()
     for (let key of keys) {
-      if (!isNaN(key) && parseFloat(key) === parseInt(key, 10)) {
-        m.set(parseInt(key, 10), o[key])
-      } else {
-        m.set(key, o[key])
-      }
+      // if (!isNaN(key) && parseFloat(key) === parseInt(key, 10)) {
+      //   m.set(parseInt(key, 10), o[key])
+      // } else {
+      //   m.set(key, o[key])
+      // }
+      m.set(key, o[key])
     }
     return m
   }
-  let bindings = map({
+  let defaults = map({
     'M1': 'shoot',
     'M3': 'secondary',
-    87: 'up', // w
-    65: 'left', // a
-    83: 'down', // s
-    68: 'right', // d
-    49: 0, // 1
-    50: 1, // 2
-    51: 2, // 3
-    90: 3, // z
-    88: 4, // x
-    67: 5, // c
-    82: 'reload', // r
-    81: 'swap', // q
-    69: 'use', // e
-    70: 'activate', // f
-    16: 'shift', // shift
-    32: 'hand', // space
-    192: 'console', // might remove this
-    13: 'console',
-    27: 'menu'
+    'w': 'up',
+    'a': 'left',
+    's': 'down',
+    'd': 'right',
+    '1': 0,
+    '2': 1,
+    '3': 2,
+    'z': 3,
+    'x': 4,
+    'c': 5,
+    'r': 'reload',
+    'q': 'swap',
+    'e': 'use',
+    'f': 'activate',
+    'shift': 'shift',
+    ' ': 'hand',
+    '`': 'console',
+    'enter': 'console',
+    'escape': 'menu'
   })
-  let keyNames = map({
-    8: 'backspace',
-    13: 'enter',
-    16: 'shift',
-    17: 'ctrl',
-    18: 'alt',
-    27: 'esc',
-    32: 'space',
-    91: 'super',
-    'M1': 'Mouse 1',
-    'M2': 'Mouse 2',
-    'M3': 'Mouse 3'
-  })
-  let boundKeys = (function () {
-    let reversed = new Map()
-    let keys = bindings.keys()
-    for (let key of keys) {
-      let val = bindings.get(key)
-      if (reversed.has(val)) {
-        reversed.set(val, reversed.get(val) + '/' + (keyNames.get(key) || String.fromCharCode(key)))
+  let bindings = new Map(defaults)
+  let boundKeys = new Map()
+  let updateKeyDescriptions = function () {
+    boundKeys.clear()
+    let entries = bindings.entries()
+    for (let entry of entries) {
+      if (boundKeys.has(entry[1])) {
+        boundKeys.set(entry[1], boundKeys.get(entry[1]) + '/' + entry[0])
       } else {
-        reversed.set(val, keyNames.get(key) || String.fromCharCode(key))
+        boundKeys.set(entry[1], entry[0])
       }
     }
-    return reversed
-  }())
+  }
+  updateKeyDescriptions()
   let pressed = new Map()
   let held = new Map()
   let released = new Map()
@@ -1857,14 +1851,30 @@
   // let parseFlags = function (args) {
   //   let flags = Map()
   // }
-  let makeSyntaxTree = function (line) {
+  let makeSyntaxTree = function (line, cursorPosition) {
     // focus on post-substitution for now
+    // things that separate commands: groups (parens), semicolons, |, ||, &&, substitutions (``, $())
+    // probably split incrementally
+    // don't forget to check for escapes, single quotes (literals)
+    // needs to be able to track cursor position inside of syntax tree for tab complete
     // let cmd = ''
     // let toks = []
     // let tok = {}
-    // (echo 50) = return value, 0, 1, etc
-    // ((echo 50 | fishes) || (echo 30))
-    // OR(PIPE(echo 50, fishes), echo 30)
+    // (echo 10 20 30) = return value, 0, 1, etc
+    // ((echo 50 | fishes) || (echo 30 >> somefile))
+    // GROUP(
+    //   GROUP(
+    //     OR(
+    //       GROUP(
+    //         PIPE(
+    //           COMMAND(echo, 10, 20, 30),
+    //           COMMAND(fishes)
+    //         )
+    //       ),
+    //       APPEND(COMMAND(echo 30), somefile)
+    //     )
+    //   )
+    // )
     //
   }
   window.makeSyntaxTree = makeSyntaxTree
@@ -1925,9 +1935,6 @@
     }
     return args
   }
-  let getFilename = function (path) {
-    return path.substring(path.lastIndexOf('/') + 1)
-  }
   window.resolvePath = resolvePath
   window.getArgs = getArgs
   let dbgActive = false
@@ -1965,6 +1972,28 @@
   let matchObjects = function (path, files, directories) {
     let parts = path.split('/')
   } */
+  let printableFilename = function (dir) {
+    if (dir[dir.length - 1] !== '/') {
+      dir = dir + '/'
+    }
+    return function (path) {
+      path = dir + path
+      if (!files.has(path)) {
+        return path.substring(path.lastIndexOf('/') + 1)
+      }
+      return path.substring(path.lastIndexOf('/') + 1) + '/'
+    }
+  }
+  let getFilename = function (path) {
+    return path.substring(path.lastIndexOf('/') + 1)
+  }
+  // temporary checks for file/directory
+  let isDir = function (dir) {
+    return dir.hasOwnProperty('contents')
+  }
+  let isFile = function (file) {
+    return !file.hasOwnProperty('contents')
+  }
   let getFile
   getFile = function (path) {
     if (path === '') {
@@ -1984,6 +2013,7 @@
       if (file.hasOwnProperty('contents')) {
         return null
       }
+      // links only supported for files right now
       return file.hasOwnProperty('link') ? getFile(file.link) : file
     }
   }
@@ -1994,17 +2024,90 @@
     }
     return files.has(path) ? files.get(path) : null
   }
+  let getDirOf = function (path) {
+    if (path.length <= 1) {
+      // can't get dir of '' or '/'
+      return null
+    }
+    path = path.substring(0, path.lastIndexOf('/'))
+    return files.has(path) ? files.get(path) : null
+  }
+  let getObj = function (path) {
+    if (path === '') {
+      path = '/'
+    }
+    if (files.has(path)) {
+      return files.get(path)
+    }
+    return getFile(path)
+  }
   files = new Map()
+  let serializeDir
+  let dirOrFile = function (obj) {
+    if (isDir(obj[1])) {
+      return [obj[0], serializeDir(obj[1])]
+    } else {
+      return obj
+    }
+  }
+  let noExec = function (obj) {
+    return !obj[1].hasOwnProperty('exec')
+  }
+  serializeDir = function (dir) {
+    return {
+      contents: Array.from(dir.contents.entries()).filter(noExec).map(dirOrFile)
+    }
+  }
+  window.serializeDir = serializeDir
+  let deserializeDir
+  let dedirOrFile = function (obj) {
+    if (isDir(obj[1])) {
+      return [obj[0], deserializeDir(obj[1])]
+    } else {
+      return obj
+    }
+  }
+  deserializeDir = function (dir) {
+    return {
+      contents: new Map(dir.contents.map(dedirOrFile))
+    }
+  }
+  window.deserializeDir = deserializeDir
   window.files = files
   let addDirToIndex
+  // merges entire file systems, when manually called, should be called with '/'
   addDirToIndex = (path, dir) => {
-    files.set(path, dir)
+    let exists = files.has(path)
+    let odir = null
+    if (!exists) {
+      files.set(path, dir)
+    } else {
+      odir = files.get(path)
+    }
     for (let key of dir.contents.keys()) {
-      if (dir.contents.get(key).hasOwnProperty('contents')) {
+      if (isDir(dir.contents.get(key))) {
         addDirToIndex((path !== '/' ? path + '/' : path) + key, dir.contents.get(key))
+      }
+      if (exists) {
+        odir.contents.set(key, dir.contents.get(key))
       }
     }
   }
+  let stored = localStorage.getItem('arenash')
+  if (stored !== null) {
+    try {
+      addDirToIndex('/', deserializeDir(JSON.parse(stored)))
+    } catch (e) {
+      console.log('arenash data was corrupted; set to arenash-bak')
+      console.log(e)
+      localStorage.setItem('arenash-bak', stored)
+      localStorage.removeItem('arenash')
+    }
+  }
+  let saveFs = function () {
+    localStorage.arenash = JSON.stringify(serializeDir(files.get('/')))
+  }
+  window.saveFs = saveFs
   let ok = ['true', '1', 'yes']
   let Environment = class extends Map {
     get (key) {
@@ -2021,6 +2124,55 @@
     }
   }
   let progs
+  let versionNum = '0.1'
+  let versionFile = getFile('/etc/version')
+  if (!versionFile || versionFile.data !== versionNum) {
+    console.log('loading defaults')
+    addDirToIndex('/', {
+      contents: map({
+        'etc': {
+          contents: map({
+            'version': {
+              mode: 0b100,
+              data: versionNum
+            }
+          })
+        },
+        'home': {
+          contents: map({
+            'inventory': {
+              contents: map({
+              })
+            },
+            'e qui pme nt': {
+              contents: map({
+              })
+            },
+            'notexecutable': {
+              mode: 0b110,
+              data: 'not executable'
+            },
+            'test': {
+              mode: 0b101,
+              data: `
+              echo hello friend
+              echo i am test script
+              echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
+              `
+            },
+            '.aoshrc': {
+              mode: 0b001,
+              data: `
+              alias inventory='cd $HOME/inventory'
+              alias equipment='cd $HOME/equipment'
+              export EXPAND_EMPTY=false
+              `
+            }
+          })
+        }
+      })
+    })
+  }
   addDirToIndex('/', {
     contents: map({
       'bin': {
@@ -2038,17 +2190,20 @@
                 args.push(wd)
               }
               for (let i = 1; i < args.length; i++) {
-                let dir = getDir(resolvePath(args[i], wd, env))
+                let path = resolvePath(args[i], wd, env)
+                let dir = getDir(path)
                 if (dir === null) {
                   stdout('ls: ' + args[i] + ': No such file or directory\n')
                   continue
                 }
-                stdout(args[i] + ':\n')
+                if (args.length > 2) {
+                  stdout(args[i] + ':\n')
+                }
                 let content = Array.from(dir.contents.keys())
                 if (content.length === 0) {
                   continue
                 }
-                stdout(content.map(getFilename).join('  ') + '\n')
+                stdout(content.map(printableFilename(path)).join('  ') + '\n')
                 if (i < args.length - 1) {
                   stdout('\n')
                 }
@@ -2126,14 +2281,70 @@
             mode: 0b001,
             link: '/bin/aosh'
           },
+          'mkdir': {
+            mode: 0b001,
+            exec: function (args, stdout, stderr, wd, env) {
+              for (let i = 1; i < args.length; i++) {
+                let path = resolvePath(args[i], wd, env)
+                if (getObj(path) === null) {
+                  let parent = getDirOf(path)
+                  if (parent === null) {
+                    stderr('mkdir: parent: No such file or directory')
+                    continue
+                  }
+                  let dir = { contents: new Map() }
+                  parent.contents.set(getFilename(path), dir)
+                  files.set(path, dir)
+                } else {
+                  stderr('mkdir: ' + args[i] + ': File exists')
+                }
+              }
+            }
+          },
+          'touch': {
+            mode: 0b001,
+            exec: function (args, stdout, stderr, wd, env) {
+              for (let i = 1; i < args.length; i++) {
+                let path = resolvePath(args[i], wd, env)
+                if (getObj(path) === null) {
+                  let parent = getDirOf(path)
+                  if (parent === null) {
+                    stderr('mkdir: parent: No such file or directory')
+                    continue
+                  }
+                  let file = {
+                    mode: 0b110,
+                    data: ''
+                  }
+                  parent.contents.set(getFilename(path), file)
+                } else {
+                  stderr('mkdir: ' + args[i] + ': File exists')
+                }
+              }
+            }
+          },
+          'save': {
+            mode: 0b001,
+            exec: function (args, stdout, stderr, wd, env) {
+              saveFs()
+            }
+          },
           'cat': {
             mode: 0b001,
             prog: function (args, stdin, stdout, stderr, wd, env) {
               let typed = ''
               let input
-              input = (e) => {
+              input = (e, code) => {
                 stdin(input)
-                lastKeyPress = Date.now()
+                if (code === CODE_STRING) {
+                  typed += input
+                  return
+                }
+                if (code === EOF) {
+                  stdout(typed + input)
+                  typed = ''
+                  return
+                }
                 if (e.ctrlKey && e.key === 'd') {
                   if (typed !== '') {
                     stdout(typed)
@@ -2188,40 +2399,161 @@
               }
               stdout(file.data)
             }
-          }
-        })
-      },
-      'home': {
-        contents: map({
-          'inventory': {
-            contents: map({
-
-            })
           },
-          'e qui pme nt': {
-            contents: map({
-
-            })
-          },
-          'notexecutable': {
-            mode: 0b110,
-            data: 'not executable'
-          },
-          'test': {
-            mode: 0b101,
-            data: `
-            echo hello friend
-            echo i am test script
-            echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
-            `
-          },
-          '.aoshrc': {
+          'nano': {
             mode: 0b001,
-            data: `
-            alias inventory='cd $HOME/inventory'
-            alias equipment='cd $HOME/equipment'
-            export EXPAND_EMPTY=false
-            `
+            exec: function (args, stdout, stderr, wd, env) {
+              let buffer = []
+              let scroll = 0
+              let lastCtrl = null
+              let typed = ''
+              let clipboard = ''
+              let consoleHeight = 24
+              let refresh = function () {
+                let max = scroll + consoleHeight
+                for (let i = scroll; i < max; i++) {
+                  if (i > buffer.length) {
+
+                  }
+                }
+              }
+              let controlKeys = map({
+                'a': () => {
+                  cursorPos = 0
+                },
+                'e': () => {
+                  cursorPos = typed.length
+                },
+                'k': () => {
+                  clipboard = typed.substring(cursorPos, typed.length)
+                  typed = typed.substring(0, cursorPos)
+                },
+                'u': () => {
+                  clipboard = typed.substring(0, cursorPos)
+                  typed = typed.substring(cursorPos)
+                  cursorPos = 0
+                },
+                'y': () => {
+                  typed = typed.substring(0, cursorPos) + clipboard + typed.substring(cursorPos, typed.length)
+                  cursorPos = cursorPos + clipboard.length
+                },
+                'f': () => {
+                  if (cursorPos < typed.length) {
+                    cursorPos = cursorPos + 1
+                  }
+                },
+                'b': () => {
+                  if (cursorPos > 0) {
+                    cursorPos = cursorPos - 1
+                  }
+                },
+                'd': () => {
+                  if (cursorPos < typed.length) {
+                    typed = typed.substring(0, cursorPos) + typed.substring(cursorPos + 1)
+                  } else if (typed === '') {
+                    dbgActive = false
+                  }
+                },
+                'h': () => {
+                  if (cursorPos > 0) {
+                    cursorPos = cursorPos - 1
+                    typed = typed.substring(0, cursorPos) + typed.substring(cursorPos + 1)
+                  }
+                },
+                'p': () => {
+                  // up
+                },
+                'n': () => {
+                  // down
+                },
+                'l': () => {
+                  dbgLog.length = 1
+                  dbgTimes.length = 1
+                  dbgLog[0] = typed
+                },
+                't': () => {
+                  if (cursorPos > 0) {
+                    if (cursorPos < typed.length) {
+                      typed = typed.substring(0, cursorPos - 1) + typed[cursorPos] + typed[cursorPos - 1] + typed.substring(cursorPos + 1)
+                      dbgPrompt = typed
+                      cursorPos = cursorPos + 1
+                    } else {
+                      typed = typed.substring(0, cursorPos - 2) + typed[cursorPos - 1] + typed[cursorPos - 2]
+                    }
+                  }
+                },
+                'w': () => {
+                  let ws = ' \t \n'
+                  if (cursorPos > 0) {
+                    let deleteTo = cursorPos - 1
+                    while (deleteTo > 0 && ws.indexOf(typed[deleteTo]) !== -1) {
+                      deleteTo = deleteTo - 1
+                    }
+                    while (deleteTo > 0 && ws.indexOf(typed[deleteTo]) === -1) {
+                      deleteTo = deleteTo - 1
+                    }
+                    if (deleteTo > 0) {
+                      deleteTo = deleteTo + 1
+                    }
+                    if (lastCtrl !== 'w') {
+                      clipboard = typed.substring(deleteTo, cursorPos)
+                    } else {
+                      clipboard = typed.substring(deleteTo, cursorPos) + clipboard
+                    }
+                    typed = typed.substring(0, deleteTo) + typed.substring(cursorPos)
+                    cursorPos = deleteTo
+                  }
+                },
+                '_Enter': () => {
+                  // newline
+                }
+              })
+              // controlKeys.set('V', controlKeys.get('v'))
+              let controlToChar = map({
+                'Delete': 'd',
+                'Backspace': 'h',
+                'ArrowLeft': 'b',
+                'ArrowRight': 'f',
+                'ArrowUp': 'p',
+                'ArrowDown': 'n',
+                'Home': 'a',
+                'End': 'e',
+                // 'Insert': 'V',
+                'Enter': '_Enter' // kind of a hacky workaround.. this map should probably just hold functions
+              })
+              let input
+              input = (e, code) => {
+                dbgStdin(input)
+                if (!e.ctrlKey) {
+                  lastCtrl = null
+                }
+                if (e.ctrlKey) {
+                  if (controlKeys.has(e.key)) {
+                    controlKeys.get(e.key)(e)
+                    lastCtrl = e.key
+                  }
+                } else if (controlToChar.has(e.key) && controlKeys.has(controlToChar.get(e.key))) {
+                  controlKeys.get(controlToChar.get(e.key))(e)
+                  lastCtrl = e.key
+                } else if (isPrintable(e.keyCode)) {
+                  if (cursorPos < typed.length) {
+                    typed = typed.substring(0, cursorPos) + e.key + typed.substring(cursorPos)
+                  } else {
+                    typed = typed + e.key
+                  }
+                  cursorPos++
+                  dbgPrompt = typed
+                }
+
+                dbgPrompt = typed
+                stale = true
+              }
+              refresh()
+              pushProg({
+                prompt: ''
+              })
+              dbgStdin(input)
+            }
           }
         })
       }
@@ -2249,6 +2581,8 @@
       let history = []
       let historyScroll = 0
       let historyPushed = false
+      let dirstack = []
+      let lastdir = wd
       let subdata = ''
       let _subout = function (data) {
         subdata = subdata + data
@@ -2406,10 +2740,14 @@
               Array.prototype.splice.apply(args, [0, 1].concat(aliases.get(args[0])))
             }
 
-            if (args[0] === 'cd') {
+            if (args[0] === 'cd' || args[0] === 'pushd') {
               if (args.length === 1) {
                 wd = resolvePath('~', wd, environment)
                 continue
+              }
+              if (args[1] === '-') {
+                args[1] = lastdir
+                stdout(lastdir)
               }
               let path = resolvePath(args[1], wd, environment)
               if (getFile(path) !== null) {
@@ -2420,7 +2758,29 @@
                 stderr('-: cd: ' + args[1] + ': No such file or directory')
                 continue
               }
+              if (args[0] === 'pushd') {
+                dirstack.unshift(wd)
+                stdout(path + ' ' + dirstack.join(' '))
+              }
+              lastdir = wd
               wd = path
+              continue
+            } else if (args[0] === 'popd') {
+              let path = dirstack.shift()
+              if (getFile(path) !== null) {
+                stderr('-: cd: ' + args[1] + ': Not a directory')
+                continue
+              }
+              if (!files.has(path)) {
+                stderr('-: cd: ' + args[1] + ': No such file or directory')
+                continue
+              }
+              lastdir = wd
+              wd = path
+              stdout(wd + ' ' + dirstack.join(' '))
+              continue
+            } else if (args[0] === 'dirs') {
+              stdout(wd + ' ' + dirstack.join(' '))
               continue
             } else if (args[0] === 'exit') {
               if (dbgStack.length > 1) {
@@ -2510,13 +2870,6 @@
         'y': () => {
           typed = typed.substring(0, cursorPos) + clipboard + typed.substring(cursorPos, typed.length)
           cursorPos = cursorPos + clipboard.length
-        },
-        'v': (e) => {
-          if (e.key === 'Insert' && !e.shiftKey) {
-            return
-          }
-          typed = typed.substring(0, cursorPos) + lastPaste + typed.substring(cursorPos, typed.length)
-          cursorPos = cursorPos + lastPaste.length
         },
         'f': () => {
           if (cursorPos < typed.length) {
@@ -2768,7 +3121,7 @@
           // console.log(escaped, filtered, arg)
         }
       })
-      controlKeys.set('V', controlKeys.get('v'))
+      // controlKeys.set('V', controlKeys.get('v'))
       let controlToChar = map({
         'Delete': 'd',
         'Backspace': 'h',
@@ -2778,13 +3131,12 @@
         'ArrowDown': 'n',
         'Home': 'a',
         'End': 'e',
-        'Insert': 'V',
+        // 'Insert': 'V',
         'Tab': '_Tab' // kind of a hacky workaround.. this map should probably just hold functions
       })
       let input
-      input = (e) => {
+      input = (e, code) => {
         stdin(input)
-        lastKeyPress = Date.now()
         if (!e.ctrlKey) {
           lastCtrl = null
         }
@@ -2961,7 +3313,7 @@
     ctx.fillStyle = 'white'
     i = hand.length
     while (i--) {
-      ctx.fillText(boundKeys.get(i) + ': ' + hand[i].name, 75 + 125 * i, height - 20, 100)
+      ctx.fillText((boundKeys.has(i) ? boundKeys.get(i) : '[unset]') + ': ' + hand[i].name, 75 + 125 * i, height - 20, 100)
     }
     let n = Date.now()
     let life = 5000
@@ -3050,17 +3402,18 @@
     e.preventDefault()
   }, false)
   window.addEventListener('paste', function (e) {
-    console.log(e.clipboardData)
+    // console.log(e.clipboardData)
     lastPaste = e.clipboardData.getData('text')
+    dbgInputStack.pop()(lastPaste, 0)
   }, false)
   window.addEventListener('keydown', function (e) {
-    let name = bindings.get(e.keyCode)
+    let name = bindings.get(e.key.toLowerCase())
     if (dbgActive) {
       if ((e.keyCode === 86 && e.ctrlKey) || (e.keyCode === 45 && e.shiftKey)) {
         // special case for paste
         setTimeout(function () {
           // dbgProg.input(e)
-          dbgInputStack.pop()(e)
+          dbgInputStack.pop()(e, CODE_KEYBOARD)
         }, 0)
         return
       }
@@ -3070,7 +3423,8 @@
         return
       }
       // dbgProg.input(e)
-      dbgInputStack.pop()(e)
+      dbgInputStack.pop()(e, CODE_KEYBOARD)
+      lastKeyPress = Date.now()
       return false
     }
     if (name === 'console') {
@@ -3092,7 +3446,7 @@
       e.preventDefault()
       return false
     }
-    let name = bindings.get(e.keyCode)
+    let name = bindings.get(e.key.toLowerCase())
     if (typeof name !== undef) {
       held.set(name, false)
       released.set(name, true)
@@ -3116,6 +3470,9 @@
     mat4.invert(icamera, camera)
     startGame()
   }, false)
+  window.addEventListener('beforeunload', function () {
+    saveFs()
+  })
   window.canvas = canvas
   window.ctx = ctx
   window.camera = camera
