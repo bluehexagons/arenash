@@ -1,14 +1,14 @@
-;(function () {
+;(function (global) {
   'use strong'
-  // "imports"
-  let vec2 = window.vec2
-  let vec3 = window.vec3
-  let mat3 = window.mat3
-  let mat4 = window.mat4
-  let requestAnimationFrame = window.requestAnimationFrame
-  let localStorage = window.localStorage
-  let ReadWriter = window.ReadWriter
-  let Parser = window.Parser
+  // "imports"  //ports""
+  let vec2 = global.vec2
+  let vec3 = global.vec3
+  let mat3 = global.mat3
+  let mat4 = global.mat4
+  let requestAnimationFrame = global.requestAnimationFrame
+  let localStorage = global.localStorage
+  let ReadWriter = global.ReadWriter
+  let Parser = global.Parser
 
   // TODO: isatty?
   const CODE_STRING = 0
@@ -459,101 +459,102 @@
     s = Date.now();i = 1000000;while (i--) { test(segIntersection, fail); test(segIntersection, success); }console.log(Date.now() - s)
     s = Date.now();i = 1000000;while (i--) { test(segIntersection2, fail); test(segIntersection2, success); }console.log(Date.now() - s)
   */
-  let LinkedList = class {
-    constructor () {
+  class LinkedList {
+    links = []
+    start = { prev: null, next: null, data: null }
+    last
+    iter
+    length = 0
+    rm = false
+    constructor() {
       let links = []
-      let start = { prev: null, next: null }
-      let last = start
-      let iter = start
-      let rm = false
-      let toArray = []
-      this.length = 0
-      this.push = function (data) {
-        let node
-        if (links.length > 0) {
-          node = links[links.length - 1]
-          node.data = data
-          links.length--
-        } else {
-          node = { prev: null, next: null, data: data }
+      this.last = this.start
+      this.iter = this.start
+    }
+    push(data) {
+      let node
+      if (this.links.length > 0) {
+        node = this.links[this.links.length - 1]
+        node.data = data
+        this.links.length--
+      } else {
+        node = { prev: null, next: null, data: data }
+      }
+      this.last.next = node
+      node.prev = this.last
+      node.next = null
+      this.last = node
+      this.length++
+      return node
+    }
+    removeNode(node) {
+      this.links.push(node)
+      node.prev.next = node.next
+      if (node.next !== null) {
+        node.next.prev = node.prev
+      }
+      if (node === this.last) {
+        this.last = node.prev
+      }
+      this.length--
+    }
+    removeCurrent() {
+      if (this.rm) {
+        this.removeNode(this.iter)
+        this.iter = this.iter.prev
+      }
+    }
+    clear() {
+      let node = this.start
+      while (true) {
+        node = node.next
+        if (node === null) {
+          return
         }
-        last.next = node
-        node.prev = last
-        node.next = null
-        last = node
-        this.length++
+        // recycle nodes because why not?
+        // never operates on start node, which is not used to store data
+        this.links.push(node)
+      }
+      this.start.next = null
+      this.length = 0
+    }
+    current() {
+      return this.iter.data
+    }
+    next() {
+      let node = this.iter.next
+      if (node !== null) {
+        this.iter = node
+        this.rm = true
+        return node.data
+      } else {
+        this.iter = this.start
+        this.rm = false
         return node
       }
-      this.removeNode = function (node) {
-        links.push(node)
-        node.prev.next = node.next
-        if (node.next !== null) {
-          node.next.prev = node.prev
+    }
+    reset() {
+      this.iter = this.start
+      this.rm = false
+    }
+    break() {
+      this.iter = this.last
+      this.rm = true
+    }
+    toArray() {
+      let node = this.start
+      let array = []
+      while (true) {
+        node = node.next
+        if (node === null) {
+          break
         }
-        if (node === last) {
-          last = node.prev
-        }
-        this.length--
+        array.push(node.data)
       }
-      this.removeCurrent = function () {
-        if (rm) {
-          this.removeNode(iter)
-          iter = iter.prev
-        }
-      }
-      this.clear = function () {
-        let node = start
-        while (true) {
-          node = node.next
-          if (node === null) {
-            return
-          }
-          // recycle nodes because why not?
-          // never operates on start node, which is not used to store data
-          links.push(node)
-        }
-        start.next = null
-        this.length = 0
-      }
-      this.current = function () {
-        return iter.data
-      }
-      this.next = function () {
-        let node = iter.next
-        if (node !== null) {
-          iter = node
-          rm = true
-          return node.data
-        } else {
-          iter = start
-          rm = false
-          return node
-        }
-      }
-      this.reset = function () {
-        iter = start
-        rm = false
-      }
-      this.break = function () {
-        iter = last
-        rm = true
-      }
-      this.toArray = function () {
-        let node = start
-        toArray.length = 0
-        while (true) {
-          node = node.next
-          if (node === null) {
-            break
-          }
-          toArray.push(node.data)
-        }
-        return toArray
-      }
-      this.start = start
+      return array
     }
   }
-  class SortingList {
+  /* class SortingList {
     constructor () {
       let links = []
       let start = { next: null }
@@ -635,7 +636,7 @@
       }
       this.start = start
     }
-  }
+  } */
   let now = Date.now()
   // entities = [],
   let entities = new LinkedList()
@@ -644,7 +645,7 @@
   let spawners = new LinkedList()
   let colliders = new LinkedList()
   let removed = {}
-  let scheduledForRemoval = new SortingList()
+  // let scheduledForRemoval = new SortingList()
   /* let scheduleRemoval = function (entity) {
     let i, l = entities.length, index
     for (i = 0; i < l; i++) {
@@ -793,7 +794,7 @@
                 console.log(lp, p, mesh[i], mesh[i + 1])
                 console.log(lp, p, mesh[i + 1], mesh[i + 2])
                 console.log(lp, p, mesh[i + 2], mesh[i])
-                window.lastHit = collider; */
+                global.lastHit = collider; */
                 break
               }
             }
@@ -811,7 +812,14 @@
     }
     return arr
   }
-  let MeshInstance = class {
+  class MeshInstance {
+    model
+    mesh
+    scale
+    rotation
+    facing
+    transform
+    stale
     constructor (modelName, scale, rotation) {
       this.model = models[modelName]
       this.mesh = copyModel(models[modelName])
@@ -860,7 +868,11 @@
       }
     }
   }
-  let CollisionData = class {
+  class CollisionData {
+    entity
+    mask
+    mesh
+    node
     constructor (entity, mask) {
       this.entity = entity
       this.mask = mask
@@ -879,7 +891,18 @@
       }
     }
   }
-  let Projectile = class {
+  class Projectile {
+    ticks
+    mesh
+    modelName
+    parent
+    collision
+    pos
+    lastPos
+    delta
+    speed
+    rotation
+    scale
     constructor (data, parent) {
       this.ticks = null
       this.mesh = null
@@ -901,8 +924,10 @@
     }
   }
   let projectiles = (function () {
-    let projectiles = {}
+    let projectiles : any = {}
     projectiles.Bullet = class extends Projectile {
+      killOn
+      mask
       constructor (data, parent) {
         super(data, parent)
         this.scale = 30
@@ -969,7 +994,12 @@
         }
       }
     }
-    let SingleWeapon = class {
+    class SingleWeapon {
+      weapons
+      weapon
+      builtin
+      active
+      ship
       constructor (ship) {
         this.weapons = []
         this.weapon = null
@@ -1038,7 +1068,8 @@
   let shipTick = (function () {
     let tick = {
       standard: null,
-      rotateToMouse: null
+      rotateToMouse: null,
+      rotateToShip: null
     }
     let normalized = 1 / Math.sqrt(2)
     let standardTick = function (ship) {
@@ -1178,7 +1209,26 @@
       bullets.push(makeProjectile(weapon.Projectile, weapon.projectileData, ship))
     }
   }
-  let Weapon = class {
+  class Weapon {
+    data
+    scale
+    rotation
+    turnRate
+    modelName
+    ammunition
+    sideAmmo
+    magSize
+    nextFire
+    fireRate
+    reloadTime
+    ticks
+    equip
+    shoot
+    projectileData
+    Projectile
+    parent
+    pos
+    mesh
     constructor (data) {
       data = data || {}
       this.data = map(data)
@@ -1261,7 +1311,25 @@
     weapon.init()
     return weapon
   }
-  let Ship = class {
+  class Ship {
+    data
+    modelName
+    scale
+    rotation
+    mesh
+    collisionMesh
+    collisionMasks
+    hitBy
+    movementSpeed
+    turnRate
+    hitpoints
+    pos
+    weapon
+    card
+    ticks
+    maxHitpoints = 0
+    equipment
+    collider
     constructor (data) {
       this.data = map(data)
 
@@ -1590,7 +1658,7 @@
     // vec2.transformMat3(temp, ship.pos, camera)
 
     if (played !== null) {
-      playCard(played, lastPlayedIndex)
+      playCard(played)
     }
 
     vec2.subtract(mdiff, mp, ship.pos)
@@ -1646,7 +1714,7 @@
         // while waiting for a ship to be played, only let ships get played
         activeTick = arena
         dbg('played a card')
-        playCard(played, lastPlayedIndex)
+        playCard(played)
         spawners.push(spawnTicks.randomBears)
       }
     }
@@ -1678,7 +1746,7 @@
   let startTime = Date.now()
   let frame = 0
   let maxCalcTime = 1000 / 15 | 0
-  let performance = window.performance
+  let performance = global.performance
   let frameStart = 0.0
   // let lastFrameStart = 0.0
   let gameTick = function () {
@@ -1908,8 +1976,8 @@
     }
     return args
   }
-  window.resolvePath = resolvePath
-  window.getArgs = getArgs
+  global.resolvePath = resolvePath
+  global.getArgs = getArgs
   let dbgActive = false
   let dbgProg = null // program to send keyboard input to
   let dbgStack = []
@@ -1947,8 +2015,8 @@
   let cursorWidth = 0
   let stale = true
 
-  window.dbgLog = dbgLog
-  window.getDbgLog = function () {
+  global.dbgLog = dbgLog
+  global.getDbgLog = function () {
     return dbgLog
   }
   let dbgTimes = [] // stores times for log entries, used for fading inactive logs
@@ -2005,7 +2073,7 @@
       return file.hasOwnProperty('link') ? getFile(file.link) : file
     }
   }
-  window.getFile = getFile
+  global.getFile = getFile
   let getDir = function (path) {
     if (path === '') {
       path = '/'
@@ -2046,7 +2114,7 @@
       contents: Array.from(dir.contents.entries()).filter(noExec).map(dirOrFile)
     }
   }
-  window.serializeDir = serializeDir
+  global.serializeDir = serializeDir
   let deserializeDir
   let dedirOrFile = function (obj) {
     if (isDir(obj[1])) {
@@ -2060,8 +2128,8 @@
       contents: new Map(dir.contents.map(dedirOrFile))
     }
   }
-  window.deserializeDir = deserializeDir
-  window.files = files
+  global.deserializeDir = deserializeDir
+  global.files = files
   let addDirToIndex
   // merges entire file systems, when manually called, should be called with '/'
   addDirToIndex = (path, dir) => {
@@ -2094,9 +2162,9 @@
   let saveFs = function () {
     localStorage.arenash = JSON.stringify(serializeDir(files.get('/')))
   }
-  window.saveFs = saveFs
+  global.saveFs = saveFs
   let ok = ['true', '1', 'yes']
-  let Environment = class extends Map {
+  class Environment extends Map {
     get (key) {
       if (this.has(key)) {
         return super.get(key)
@@ -3631,8 +3699,8 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
     }
     shell.stdout(str)
   }
-  window.dbg = dbg
-  window.dbgTimes = dbgTimes
+  global.dbg = dbg
+  global.dbgTimes = dbgTimes
   let dbgStdout = (data) => {
     if (data.indexOf('\n') === -1 || data.indexOf('\n') === data.length - 1) {
       // note: ignores newline at end of line if it's the only newline
@@ -3818,12 +3886,12 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
   canvas.addEventListener('contextmenu', function (e) {
     e.preventDefault()
   }, false)
-  window.addEventListener('paste', function (e) {
+  global.addEventListener('paste', function (e) {
     // console.log(e.clipboardData)
     lastPaste = e.clipboardData.getData('text')
     dbgInputStack.pop()(lastPaste, 0)
   }, false)
-  window.addEventListener('keydown', function (e) {
+  global.addEventListener('keydown', function (e) {
     let name = bindings.get(e.key.toLowerCase())
     if (dbgActive) {
       if ((e.keyCode === 86 && e.ctrlKey) || (e.keyCode === 45 && e.shiftKey)) {
@@ -3858,7 +3926,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
       e.preventDefault()
     }
   }, false)
-  window.addEventListener('keyup', function (e) {
+  global.addEventListener('keyup', function (e) {
     if (dbgActive) {
       e.preventDefault()
       return false
@@ -3874,7 +3942,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
     }
   }, false)
 
-  window.addEventListener('load', function () {
+  global.addEventListener('load', function () {
     canvas.width = canvas.offsetWidth * density
     canvas.height = canvas.offsetHeight * density
     width = canvas.offsetWidth
@@ -3887,24 +3955,24 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
     mat4.invert(icamera, camera)
     startGame()
   }, false)
-  window.addEventListener('beforeunload', function () {
+  global.addEventListener('beforeunload', function () {
     saveFs()
   })
-  window.canvas = canvas
-  window.ctx = ctx
-  window.camera = camera
-  window.icamera = icamera
-  window.render = render
-  window.models = models
-  window.hulls = hulls
-  window.entities = entities
-  window.removed = removed
-  window.scheduledForRemoval = scheduledForRemoval
-  window.pan = pan
-  window.scale = scale
-  window.segIntersection = segIntersection
-  window.segIntersection2 = segIntersection2
-  window.getShip = function () { return ship }
+  global.canvas = canvas
+  global.ctx = ctx
+  global.camera = camera
+  global.icamera = icamera
+  global.render = render
+  global.models = models
+  global.hulls = hulls
+  global.entities = entities
+  global.removed = removed
+  // global.scheduledForRemoval = scheduledForRemoval
+  global.pan = pan
+  global.scale = scale
+  global.segIntersection = segIntersection
+  global.segIntersection2 = segIntersection2
+  global.getShip = function () { return ship }
   document.body.appendChild(canvas)
 
   vec2.crossVal = function (a, b) {
@@ -3949,4 +4017,4 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
     out[7] = 0
     out[8] = 1
   }
-}())
+}(window))
