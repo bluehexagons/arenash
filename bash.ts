@@ -1,0 +1,788 @@
+((global : any): void => {
+  'use strict'
+  enum Error {
+    eof,
+    closed,
+    unexpectedEof,
+    unexpectedToken,
+    unknownError
+  }
+  function delay(ms: number) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+  }
+
+  interface Reader {
+    read() : Promise<[string, Error]>
+    readChar() : Promise<[string, Error]>
+    peek() : Promise<[string, Error]>
+  }
+  interface Writer {
+    write(s : string) : Error
+  }
+  class ReadWriter implements Reader, Writer {
+    buf : string[] = []
+    at : number = 0
+    err : Error = null
+    resume : ((val : Error) => void)[] = []
+    wait() : Promise<Error> {
+      return new Promise(resolve => {
+        if (this.err !== null) {
+          resolve(this.err)
+          return
+        }
+        this.resume.push(resolve)
+      })
+    }
+    async read() : Promise<[string, Error]> {
+      if (this.buf.length === 0) {
+        this.err = await this.wait()
+      }
+      if (this.err !== null && this.buf.length === 0) {
+        return <[string, Error]>['', this.err]
+      }
+
+      let s : [string, Error]
+      if (this.at > 0) {
+        s = [this.buf.shift().substring(this.at) + this.buf.join(''), null]
+        this.at = 0
+      } else {
+        s = [this.buf.join(''), null]
+      }
+      this.buf.length = 0
+      return s
+    }
+    async readChar() : Promise<[string, Error]> {
+      let err : Error
+      while (this.buf.length === 0) {
+        err = await this.wait()
+        if (err !== null) {
+          break
+        }
+        while (this.buf.length > 0 && this.buf[0].length === 0) {
+          this.buf.shift()
+          this.at = 0
+        }
+      }
+      if (err !== null && this.buf.length === 0) {
+        return <[string, Error]>['', err]
+      }
+
+      let s : [string, Error] = [this.buf[0][this.at], null]
+      this.at++
+      if (this.at >= this.buf[0].length) {
+        this.at = 0
+        this.buf.shift()
+      }
+
+      return s
+    }
+    async peek() : Promise<[string, Error]> {
+      let err : Error
+      while (this.buf.length === 0) {
+        err = await this.wait()
+        if (err !== null) {
+          break
+        }
+        while (this.buf.length > 0 && this.buf[0].length === 0) {
+          this.buf.shift()
+          this.at = 0
+        }
+      }
+      if (err !== null && this.buf.length === 0) {
+        return <[string, Error]>['', err]
+      }
+
+      let s : [string, Error] = [this.buf[0][this.at], null]
+
+      return s
+    }
+    write(s : string) : Error {
+      if (this.err !== null) {
+        return this.err
+      }
+      this.buf.push(s)
+      while (this.resume.length > 0 && this.buf.length > 0) {
+        this.resume.shift()(null)
+      }
+      return null
+    }
+    readSync() : [string, Error] {
+      let s : [string, Error]
+      if (this.at > 0) {
+        s = [this.buf.shift().substring(this.at) + this.buf.join(''), this.err]
+        this.at = 0
+      } else {
+        s = [this.buf.join(''), this.err]
+      }
+      this.buf.length = 0
+      return s
+    }
+    close() : Error {
+      if (this.err !== null) {
+        return this.err
+      }
+      while (this.resume.length > 0) {
+        this.resume.pop()(Error.eof)
+      }
+      this.err = Error.eof
+      return null
+    }
+    reset() {
+      this.err = null
+      this.buf.length = 0
+      while (this.resume.length > 0) {
+        this.resume.pop()(Error.eof)
+      }
+    }
+  }
+  global.ReadWriter = ReadWriter
+
+
+  class Scanner {
+    constructor(r : Reader) {
+      this.reader = r
+    }
+    private reader : Reader
+    static test = {
+      ident: (s : string) =>
+        (s >= 'a' && s <= 'z') ||
+        (s >= 'A' && s <= 'Z') ||
+        (s >= '0' && s <= '9') ||
+        s === '_',
+      digit: (s: string) => s >= '0' && s <= '9',
+      letter: (s: string) => (s >= 'a' && s <= 'z') || (s >= 'A' && s <= 'Z'),
+      whitespace: (s: string) => (s === ' ' || s === '\t' || s === '\v')
+    }
+    async scan(test : (s : string) => boolean) : Promise<[string, Error]> {
+      let s : string = ''
+      let c : string
+      let err : Error
+      while ([c, err] = await this.reader.peek(), err === null && test(c)) {
+        [c, err] = await this.reader.readChar()
+        if (err !== null) {
+          return <[string, Error]>[s, err]
+        }
+        s += c
+      }
+
+      return <[string, Error]>[s, err]
+    }
+    peek() : Promise<[string, Error]> {
+      return this.reader.peek()
+    }
+    read() : Promise<[string, Error]> {
+      return this.reader.readChar()
+    }
+
+    debug(test = Scanner.test.ident) : void {
+      this.scan(test).then(v => console.log('scanned', '"' + v[0] + '"', v[1] === null ? null : Error[v[1]]))
+    }
+  }
+  global.Scanner = Scanner
+
+
+  enum TokenKind {
+    whitespace,
+    identifier,
+    lparen,
+    rparen,
+    pipe,
+    pipepipe,
+    amp,
+    ampamp,
+    lt,
+    ltlt,
+    gt,
+    gtgt,
+    hash,
+    dol,
+    lbrace,
+    rbrace,
+    semicolon,
+    unknown,
+    newline,
+    backslash,
+    quot,
+    dblquot,
+    backtick,
+    sub,
+    pipeamp
+  }
+  type op = {[char : string]: (TokenKind | op)};
+  // todo: algorithm doesn't recurse right through this tree
+  // currently requires that all steps be valid operators
+  // {
+  let operators : op = {
+    '(': TokenKind.lparen,
+    ')': TokenKind.rparen,
+    '|': {
+      '|': TokenKind.pipe,
+      '||': TokenKind.pipepipe,
+      '|&': TokenKind.pipeamp
+    },
+    '&': {
+      '&': TokenKind.amp,
+      '&&': TokenKind.ampamp
+    },
+    '<': {
+      '<': TokenKind.lt,
+      '<<': TokenKind.ltlt
+    },
+    '>': {
+      '>': TokenKind.gt,
+      '>>': TokenKind.gtgt
+    },
+    '#': TokenKind.hash,
+    '$': {
+      '$': TokenKind.dol,
+      '$(': TokenKind.sub
+    },
+    '{': TokenKind.lbrace,
+    '}': TokenKind.rbrace,
+    ';': TokenKind.semicolon,
+    '\n': TokenKind.newline,
+    '\\': TokenKind.backslash,
+    '\'': TokenKind.quot,
+    '"': TokenKind.dblquot,
+    '`': TokenKind.backtick
+  }
+  let notOperator = (s : string) => !operators.hasOwnProperty(s)
+  let nonOpIdent = (s : string) => s !== ' ' && s !== '\t' && s !== '\v' && !operators.hasOwnProperty(s)
+  class Token {
+    kind : TokenKind
+    value : string
+  }
+
+  class Lexer {
+    scanner : Scanner
+    constructor(s : Scanner) {
+      this.scanner = s
+    }
+    async debug() {
+      let t : Token
+      let err : Error
+      let results : any[] = []
+      while ([t, err] = await this.next()) {
+        if (t === null) {
+          results.push({token: null, value: null, error: Error[err]})
+          if (err !== null) {
+            break
+          }
+          continue
+        }
+        results.push({token: TokenKind[t.kind], value: t.value, error: Error[err] || err})
+        if (err !== null) {
+          break
+        }
+      }
+      global.lastResults = results
+      global.console.table(results)
+    }
+    async read() : Promise<[Token, Error]> {
+      let val = <[Token, Error]>[null, null]
+      let [c, err] = await this.scanner.peek()
+      if (err !== null) {
+        val[1] = err
+        return val
+      }
+
+      if (notOperator(c)) {
+        if (Scanner.test.whitespace(c)) {
+          let [s, err] = await this.scanner.scan(Scanner.test.whitespace)
+          if (err !== null && err !== Error.eof) {
+            // if we hit the end we don't care about getting an error here
+            // the error will be there when we come back
+            // would rather return [null, Error.eof] than the last token w/eof
+            val[1] = err
+            return val
+          }
+          val[0] = {
+            kind: TokenKind.whitespace,
+            value: s
+          }
+          return val
+        }
+        let [s, err] = await this.scanner.scan(nonOpIdent)
+        if (err !== null && err !== Error.eof) {
+          val[1] = err
+          return val
+        }
+        val[0] = {
+          kind: TokenKind.identifier,
+          value: s
+        }
+        return val
+      }
+
+      let tok : TokenKind
+      [c, err] = await this.scanner.read()
+      if (err !== null) {
+        val[1] = err
+        return val
+      }
+      if (typeof operators[c] === 'object') {
+        let at = <op>operators[c]
+        let ch : string
+        while ([ch, err] = await this.scanner.peek(), err === null) {
+          if (!at.hasOwnProperty(c + ch)) {
+            tok = <TokenKind>at[c]
+            break
+          }
+          [ch, err] = await this.scanner.read()
+          if (err !== null) {
+            val[1] = err
+            return val
+          }
+          if (typeof at[c + ch] === 'object') {
+            c = c + ch
+            at = <op>at[c]
+            continue
+          }
+          c = c + ch
+          tok = <TokenKind>at[c]
+          break
+        }
+        if (err !== null) {
+          tok = <TokenKind>at[c]
+        }
+      } else {
+        tok = <TokenKind>operators[c]
+      }
+      if (tok === TokenKind.backslash) {
+        [c, err] = await this.scanner.read()
+        if (err !== null) {
+          val[1] = err === Error.closed || err === Error.eof ? Error.unexpectedEof : err
+          return val
+        }
+        if (c === '\n') {
+          tok = TokenKind.backslash
+        } else {
+          tok = TokenKind.identifier
+        }
+      }
+      val[0] = {
+        kind: tok,
+        value: c
+      }
+      return val
+    }
+    async next() : Promise<[Token, Error]> {
+      let val = ''
+      let kind : TokenKind = null
+      let token : Token = null
+      let error : Error = null
+      while (true) {
+        let [tok, err] = await this.read()
+        if (err !== null) {
+          error = err
+          break
+        }
+        if (tok.kind !== TokenKind.backslash) {
+          val += tok.value
+          kind = tok.kind
+        }
+        if (kind === null) {
+          continue
+        }
+        if (kind === TokenKind.identifier) {
+          let [c, err] = await this.scanner.peek()
+          if (err !== null) {
+            if (err !== Error.closed && err !== Error.eof) {
+              error = err
+            }
+            break
+          }
+
+          if (c === '\\' || (notOperator(c) && !Scanner.test.whitespace(c))) {
+            continue
+          }
+          break
+        }
+        if (kind === TokenKind.whitespace) {
+          let [c, err] = await this.scanner.peek()
+          if (err !== null) {
+            if (err !== Error.closed && err !== Error.eof) {
+              error = err
+            }
+            break
+          }
+
+          if (c === '\\' || Scanner.test.whitespace(c)) {
+            continue
+          }
+        }
+        break
+      }
+      if (error === null) {
+        token = {
+          kind: kind,
+          value: val
+        }
+      }
+      return <[Token, Error]>[token, error]
+    } 
+  }
+  global.Lexer = Lexer
+  
+  enum NodeKind {
+    sequence = 1,
+    join = 1 << 1,
+    ident = 1 << 2
+  }
+  interface AST {
+    kind : NodeKind
+    parent : AST
+    parse(t : Token) : [AST, Error]
+    pop() : [AST, Error]
+    push(ast : AST) : Error
+    run(stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number>
+  }
+  class Sequence implements AST {
+    kind = NodeKind.sequence
+    body : AST[] = []
+    parent : AST
+    constructor(parent : AST) {
+      this.parent = parent
+    }
+    parse(t : Token) : [AST, Error] {
+      return [this, null]
+    }
+    last() : [AST, Error] {
+      if (this.body.length === 0) {
+        return [null, Error.unexpectedToken]
+      }
+      return [this.body[this.body.length - 1], null]
+    }
+    pop() : [AST, Error] {
+      if (this.body.length === 0) {
+        return [null, Error.unexpectedToken]
+      }
+      return [this.body.pop(), null]
+    }
+    push(ast : AST) : Error {
+      this.body.push(ast)
+      return null
+    }
+    async run(stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
+      console.log('Generic Sequence run')
+      for (let ast of this.body) {
+        console.log('ran: ', await ast.run(stdin, stdout, stderr))
+      }
+      return 0
+    }
+  }
+  class Join implements AST {
+    kind = NodeKind.join
+    parent : AST
+    left : AST
+    right : AST
+    constructor(parent : AST, left : AST, right: AST) {
+      this.parent = parent
+      this.left = left
+      this.right = right
+    }
+    parse(t : Token) : [AST, Error] {
+      console.log('Join shouldn\'t be parsing')
+      return [this, null]
+    }
+    pop() : [AST, Error] {
+      if (this.right === null) {
+        return [null, Error.unexpectedToken]
+      }
+      let right = this.right
+      this.right = null
+      return [right, null]
+    }
+    push(ast : AST) : Error {
+      if (this.right !== null) {
+        return Error.unexpectedToken
+      }
+      this.right = ast
+      return null
+    }
+    async run(stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
+      console.log('Generic Join run')
+      let st1 = await this.left.run(stdin, stdout, stderr)
+      let st2 = await this.right.run(stdin, stdout, stderr)
+      console.log('Join ended:', st1, st2)
+      return st1 + st2
+    }
+  }
+  class Pipe extends Join {
+    async run(stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
+      let rw = new ReadWriter()
+      let waiting = this.left.run(stdin, rw, stderr)
+      let status = await this.right.run(rw, stdout, stderr)
+      status = await waiting
+      return status
+    }
+  }
+  class And extends Join {
+    async run(stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
+      let status = await this.left.run(stdin, stdout, stderr)
+      if (status === 0) {
+        status = await this.right.run(stdin, stdout, stderr)
+      }
+      return status
+    }
+  }
+  class Or extends Join {
+    async run(stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
+      let status = await this.left.run(stdin, stdout, stderr)
+      if (status !== 0) {
+        status = await this.right.run(stdin, stdout, stderr)
+      }
+      return status
+    }
+  }
+  class File extends ReadWriter {
+    filename : string
+    constructor(filename : string, content? : string) {
+      super()
+      this.filename = filename
+      this.init()
+      if (content) {
+        this.content = content
+        this.write(content)
+      }
+    }
+    content : string = ''
+    async init() {
+      while (true) {
+        let [s, err] = await this.read()
+        this.content += s
+        if (err !== null) {
+          console.log(this.filename, 'written', this.content)
+          return
+        }
+      }
+    }
+    write(s : string) : Error {
+      let err = super.write(s)
+      if (err !== null) {
+        return err
+      }
+      this.content += s
+      return null
+    }
+    clear() : Error {
+      if (this.err !== null) {
+        return this.err
+      }
+      this.content = ''
+      return null
+    }
+  }
+  class Write extends Join {
+    clear = true
+    async run(stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
+      let fnrw = new ReadWriter()
+      let status = await this.right.run(stdin, fnrw, stderr)
+      let rw = new ReadWriter()
+      let [s, err] = fnrw.readSync()
+      if (err !== null) {
+        return -1
+      }
+      let file = new File(s)
+      if (this.clear) {
+        err = file.clear()
+        if (err !== null) {
+          return -2
+        }
+      }
+      status = await this.left.run(stdin, file, stderr)
+      file.close()
+      
+      return status
+    }
+  }
+  class Append extends Write {
+    clear = false
+  }
+  let joinTokens : {[kind : number]: typeof Join} = {}
+  joinTokens[TokenKind.gt] = Write
+  joinTokens[TokenKind.gtgt] = Append
+  joinTokens[TokenKind.pipe] = Pipe
+  joinTokens[TokenKind.pipepipe] = Or
+  joinTokens[TokenKind.ampamp] = And
+  
+  class Command extends Sequence {
+    joined : boolean = false
+    paren : boolean = false
+    parse(t : Token) : [AST, Error] {
+      let command : Command
+      let join : Join
+      switch (t.kind) {
+        case TokenKind.newline:
+          return [this.parent, null]
+        case TokenKind.identifier:
+          if (this.joined) {
+            return [null, Error.unexpectedToken]
+          }
+          this.body.push(new Ident(this, t.value))
+          return [this, null]
+        case TokenKind.lparen:
+          if (this.body.length !== 0) {
+            return [null, Error.unexpectedToken]
+          }
+          command = new ParenCommand(this)
+          this.push(command)
+          let cmd = new Command(command)
+          command.push(cmd)
+          return [cmd, null]
+        case TokenKind.rparen:
+          let parent : AST = this.parent
+          while (parent !== null && !((parent instanceof Command) && (<Command>parent).paren)) {
+            parent = parent.parent
+          }
+          if (parent === null) {
+            return [null, Error.unexpectedToken]
+          }
+          (<Command>parent).joined = true
+          return [parent, null]
+        case TokenKind.whitespace:
+          return [this, null]
+      }
+      if (!this.joined && this.body.length === 0) {
+        return [null, Error.unexpectedToken]
+      }
+      if (joinTokens.hasOwnProperty(t.kind)) {
+        let [_, err] = this.parent.pop()
+        // console.log('popped', _ === this, this.parent)
+        if (err !== null) {
+          return [null, err]
+        }
+        command = new Command(this)
+        join = new joinTokens[t.kind](this.parent, this, command)
+        this.parent.push(join)
+        // console.log('pushed', join)
+        return [command, null]
+      }
+      return [this, Error.unexpectedToken]
+    }
+    async run(stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
+      let rw = new ReadWriter()
+      let status : number
+      let first = true
+      for (let ast of this.body) {
+        if (!first) {
+          rw.write(' ')
+        }
+        first = false
+        status = await ast.run(stdin, rw, stderr)
+      }
+      let [cmd, err] = rw.readSync()
+      if (cmd !== '' || err !== null) {
+        console.log('Command resolved:', cmd, err ? Error[err] : '')
+      }
+      return status
+    }
+  }
+  class ParenCommand extends Command {
+    constructor(parent : AST) {
+      super(parent)
+      this.paren = true
+    }
+  }
+  class Script extends Command {
+    constructor() {
+      super(null)
+    }
+    parse(t : Token) : [AST, Error] {
+      if (t.kind === TokenKind.whitespace) {
+        return [this, null]
+      }
+      let command : AST = new Command(this)
+      this.body.push(command)
+      let err : Error
+      [command, err] = command.parse(t)
+      return [command, err]
+    }
+    async run(stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
+      console.log('Script run')
+      for (let ast of this.body) {
+        console.log('ran from script: ', await ast.run(stdin, stdout, stderr))
+      }
+      return 0
+    }
+  }
+  global.Script = Script
+  class Ident implements AST {
+    kind = NodeKind.ident
+    parent : AST
+    text : string
+    constructor(parent : AST, text : string) {
+      this.parent = parent
+      this.text = text
+    }
+    // these methods should probably never be called on an Ident.. I think?
+    parse(t : Token) : [AST, Error] {
+      return [this, Error.unknownError]
+    }
+    pop() : [AST, Error] {
+      return [null, Error.unknownError]
+    }
+    push(ast : AST) : Error {
+      if (ast.kind === NodeKind.ident) {
+        this.text = (<Ident>ast).text
+        return null
+      }
+      return Error.unknownError
+    }
+    async run(stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
+      // console.log('Ident run', this.text)
+      stdout.write(this.text)
+      return 0
+    }
+  }
+  
+  class Parser {
+    lexer : Lexer
+    constructor(l : Lexer) {
+      this.lexer = l
+    }
+    async parse() : Promise<[Script, Error]> {
+      let script = new Script()
+      let ctx : AST = script
+      let last : AST = null
+      let tok : Token = null
+      let err : Error = null
+      
+      while (err === null) {
+        [tok, err] = await this.lexer.next()
+        if (err !== null) {
+          break
+        }
+        [ctx, err] = await ctx.parse(tok)
+      }
+      /*if (ctx && ctx !== script && ctx.parent.parent !== script && ctx.parent !== script && (err === null || err === Error.eof || err === Error.closed)) {
+        console.log(ctx, 'wrong eof')
+        err = Error.unexpectedEof
+      }*/
+      return <[Script, Error]>[script, err]
+    }
+    static async Parse(input : Reader) : Promise<[AST, Error]> {
+      let s = new Scanner(input)
+      let l = new Lexer(s)
+      let p = new Parser(l)
+
+      return p.parse()
+    }
+    static async ParseString(input : string) : Promise<[AST, Error]> {
+      let r = new ReadWriter()
+      r.write(input)
+      r.close()
+      let s = new Scanner(r)
+      let l = new Lexer(s)
+      let p = new Parser(l)
+      
+      return p.parse()
+    }
+    static async debug(input : string) {
+      let [s, err] = await this.ParseString(input)
+      console.log(s, Error[err])
+      s.run(null, null, null)
+    }
+  }
+  global.Parser = Parser
+})(window)
