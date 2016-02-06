@@ -877,7 +877,6 @@
         colliders.removeNode(this.node)
         this.node = -1
       }
-      return val
     }
   }
   let Projectile = class {
