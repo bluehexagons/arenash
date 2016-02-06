@@ -1,12 +1,16 @@
 ;(function () {
   'use strong'
+  // "imports"
   let vec2 = window.vec2
   let vec3 = window.vec3
   let mat3 = window.mat3
   let mat4 = window.mat4
   let requestAnimationFrame = window.requestAnimationFrame
   let localStorage = window.localStorage
+  let ReadWriter = window.ReadWriter
+  let Parser = window.Parser
 
+  // TODO: isatty?
   const CODE_STRING = 0
   const EOF = -1
   const CODE_KEYBOARD = -2
@@ -1848,36 +1852,6 @@
     }
     return current || '/'
   }
-  // let parseFlags = function (args) {
-  //   let flags = Map()
-  // }
-  let makeSyntaxTree = function (line, cursorPosition) {
-    // focus on post-substitution for now
-    // things that separate commands: groups (parens), semicolons, |, ||, &&, substitutions (``, $())
-    // probably split incrementally
-    // don't forget to check for escapes, single quotes (literals)
-    // needs to be able to track cursor position inside of syntax tree for tab complete
-    // let cmd = ''
-    // let toks = []
-    // let tok = {}
-    // (echo 10 20 30) = return value, 0, 1, etc
-    // ((echo 50 | fishes) || (echo 30 >> somefile))
-    // GROUP(
-    //   GROUP(
-    //     OR(
-    //       GROUP(
-    //         PIPE(
-    //           COMMAND(echo, 10, 20, 30),
-    //           COMMAND(fishes)
-    //         )
-    //       ),
-    //       APPEND(COMMAND(echo 30), somefile)
-    //     )
-    //   )
-    // )
-    //
-  }
-  window.makeSyntaxTree = makeSyntaxTree
   let getArgs = function (text) {
     let inQuotes = -1
     let args = []
@@ -2206,7 +2180,7 @@ alias equipment='cd $HOME/equipment'
               contents: map({
               })
             },
-            'e qui pme nt': {
+            'equipment': {
               contents: map({
               })
             },
