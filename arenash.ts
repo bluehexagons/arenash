@@ -1,6 +1,6 @@
 ;(function (global) {
   'use strong'
-  // "imports"  //ports""
+  // "imports"
   let vec2 = global.vec2
   let vec3 = global.vec3
   let mat3 = global.mat3
@@ -461,15 +461,17 @@
   */
   class LinkedList {
     links = []
-    start = { prev: null, next: null, data: null }
+    start
     last
     iter
     length = 0
     rm = false
     constructor() {
       let links = []
-      this.last = this.start
-      this.iter = this.start
+      let start = { prev: null, next: null, data: null }
+      this.start = start
+      this.last = start
+      this.iter = start
     }
     push(data) {
       let node
