@@ -1,0 +1,15 @@
+{
+    "compilerOptions": {
+        "module": "es2015",
+        "noImplicitAny": false,
+        "removeComments": false,
+        "preserveConstEnums": true,
+        "out": "./arenash.js",
+        "sourceMap": true,
+        "newLine": "LF",
+        "target": "es2015"
+    },
+    "files": [
+        "arenash.ts"
+    ]
+}
