@@ -452,11 +452,11 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
             this.body.push(ast);
             return null;
         }
-        run(stdin, stdout, stderr) {
+        run(exec, stdin, stdout, stderr) {
             return __awaiter(this, void 0, Promise, function* () {
                 console.log('Generic Sequence run');
                 for (let ast of this.body) {
-                    console.log('ran: ', yield ast.run(stdin, stdout, stderr));
+                    console.log('ran: ', yield ast.run(exec, stdin, stdout, stderr));
                 }
                 return 0;
             });
@@ -488,44 +488,44 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
             this.right = ast;
             return null;
         }
-        run(stdin, stdout, stderr) {
+        run(exec, stdin, stdout, stderr) {
             return __awaiter(this, void 0, Promise, function* () {
                 console.log('Generic Join run');
-                let st1 = yield this.left.run(stdin, stdout, stderr);
-                let st2 = yield this.right.run(stdin, stdout, stderr);
+                let st1 = yield this.left.run(exec, stdin, stdout, stderr);
+                let st2 = yield this.right.run(exec, stdin, stdout, stderr);
                 console.log('Join ended:', st1, st2);
                 return st1 + st2;
             });
         }
     }
     class Pipe extends Join {
-        run(stdin, stdout, stderr) {
+        run(exec, stdin, stdout, stderr) {
             return __awaiter(this, void 0, Promise, function* () {
                 let rw = new ReadWriter();
-                let waiting = this.left.run(stdin, rw, stderr);
-                let status = yield this.right.run(rw, stdout, stderr);
+                let waiting = this.left.run(exec, stdin, rw, stderr);
+                let status = yield this.right.run(exec, rw, stdout, stderr);
                 status = yield waiting;
                 return status;
             });
         }
     }
     class And extends Join {
-        run(stdin, stdout, stderr) {
+        run(exec, stdin, stdout, stderr) {
             return __awaiter(this, void 0, Promise, function* () {
-                let status = yield this.left.run(stdin, stdout, stderr);
+                let status = yield this.left.run(exec, stdin, stdout, stderr);
                 if (status === 0) {
-                    status = yield this.right.run(stdin, stdout, stderr);
+                    status = yield this.right.run(exec, stdin, stdout, stderr);
                 }
                 return status;
             });
         }
     }
     class Or extends Join {
-        run(stdin, stdout, stderr) {
+        run(exec, stdin, stdout, stderr) {
             return __awaiter(this, void 0, Promise, function* () {
-                let status = yield this.left.run(stdin, stdout, stderr);
+                let status = yield this.left.run(exec, stdin, stdout, stderr);
                 if (status !== 0) {
-                    status = yield this.right.run(stdin, stdout, stderr);
+                    status = yield this.right.run(exec, stdin, stdout, stderr);
                 }
                 return status;
             });
@@ -575,10 +575,10 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
             super(...args);
             this.clear = true;
         }
-        run(stdin, stdout, stderr) {
+        run(exec, stdin, stdout, stderr) {
             return __awaiter(this, void 0, Promise, function* () {
                 let fnrw = new ReadWriter();
-                let status = yield this.right.run(stdin, fnrw, stderr);
+                let status = yield this.right.run(exec, stdin, fnrw, stderr);
                 let rw = new ReadWriter();
                 let [s, err] = fnrw.readSync();
                 if (err !== null) {
@@ -591,7 +591,7 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
                         return -2;
                     }
                 }
-                status = yield this.left.run(stdin, file, stderr);
+                status = yield this.left.run(exec, stdin, file, stderr);
                 file.close();
                 return status;
             });
@@ -664,7 +664,7 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
             }
             return [this, Error.unexpectedToken];
         }
-        run(stdin, stdout, stderr) {
+        run(exec, stdin, stdout, stderr) {
             return __awaiter(this, void 0, Promise, function* () {
                 let rw = new ReadWriter();
                 let status;
@@ -674,11 +674,12 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
                         rw.write(' ');
                     }
                     first = false;
-                    status = yield ast.run(stdin, rw, stderr);
+                    status = yield ast.run(exec, stdin, rw, stderr);
                 }
                 let [cmd, err] = rw.readSync();
                 if (cmd !== '' || err !== null) {
                     console.log('Command resolved:', cmd, err ? Error[err] : '');
+                    exec(cmd, stdin, stdout, stderr);
                 }
                 return status;
             });
@@ -704,11 +705,11 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
             [command, err] = command.parse(t);
             return [command, err];
         }
-        run(stdin, stdout, stderr) {
+        run(exec, stdin, stdout, stderr) {
             return __awaiter(this, void 0, Promise, function* () {
                 console.log('Script run');
                 for (let ast of this.body) {
-                    console.log('ran from script: ', yield ast.run(stdin, stdout, stderr));
+                    console.log('ran from script: ', yield ast.run(exec, stdin, stdout, stderr));
                 }
                 return 0;
             });
@@ -734,7 +735,7 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
             }
             return Error.unknownError;
         }
-        run(stdin, stdout, stderr) {
+        run(exec, stdin, stdout, stderr) {
             return __awaiter(this, void 0, Promise, function* () {
                 stdout.write(this.text);
                 return 0;
@@ -785,7 +786,7 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
             return __awaiter(this, void 0, Promise, function* () {
                 let [s, err] = yield this.ParseString(input);
                 console.log(s, Error[err]);
-                s.run(null, null, null);
+                s.run((command, stdin, stdout, stderr) => __awaiter(this, void 0, Promise, function* () { console.log('executed:', command); return 0; }), null, null, null);
             });
         }
     }

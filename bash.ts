@@ -429,13 +429,14 @@
     join = 1 << 1,
     ident = 1 << 2
   }
+  type Executor = (command : string, stdin : Reader, stdout : Writer, stderr : Writer) => Promise<number>
   interface AST {
     kind : NodeKind
     parent : AST
     parse(t : Token) : [AST, Error]
     pop() : [AST, Error]
     push(ast : AST) : Error
-    run(stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number>
+    run(exec : Executor, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number>
   }
   class Sequence implements AST {
     kind = NodeKind.sequence
@@ -463,10 +464,10 @@
       this.body.push(ast)
       return null
     }
-    async run(stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
+    async run(exec : Executor, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
       console.log('Generic Sequence run')
       for (let ast of this.body) {
-        console.log('ran: ', await ast.run(stdin, stdout, stderr))
+        console.log('ran: ', await ast.run(exec, stdin, stdout, stderr))
       }
       return 0
     }
@@ -500,37 +501,37 @@
       this.right = ast
       return null
     }
-    async run(stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
+    async run(exec : Executor, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
       console.log('Generic Join run')
-      let st1 = await this.left.run(stdin, stdout, stderr)
-      let st2 = await this.right.run(stdin, stdout, stderr)
+      let st1 = await this.left.run(exec, stdin, stdout, stderr)
+      let st2 = await this.right.run(exec, stdin, stdout, stderr)
       console.log('Join ended:', st1, st2)
       return st1 + st2
     }
   }
   class Pipe extends Join {
-    async run(stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
+    async run(exec : Executor, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
       let rw = new ReadWriter()
-      let waiting = this.left.run(stdin, rw, stderr)
-      let status = await this.right.run(rw, stdout, stderr)
+      let waiting = this.left.run(exec, stdin, rw, stderr)
+      let status = await this.right.run(exec, rw, stdout, stderr)
       status = await waiting
       return status
     }
   }
   class And extends Join {
-    async run(stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
-      let status = await this.left.run(stdin, stdout, stderr)
+    async run(exec : Executor, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
+      let status = await this.left.run(exec, stdin, stdout, stderr)
       if (status === 0) {
-        status = await this.right.run(stdin, stdout, stderr)
+        status = await this.right.run(exec, stdin, stdout, stderr)
       }
       return status
     }
   }
   class Or extends Join {
-    async run(stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
-      let status = await this.left.run(stdin, stdout, stderr)
+    async run(exec : Executor, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
+      let status = await this.left.run(exec, stdin, stdout, stderr)
       if (status !== 0) {
-        status = await this.right.run(stdin, stdout, stderr)
+        status = await this.right.run(exec, stdin, stdout, stderr)
       }
       return status
     }
@@ -575,9 +576,9 @@
   }
   class Write extends Join {
     clear = true
-    async run(stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
+    async run(exec : Executor, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
       let fnrw = new ReadWriter()
-      let status = await this.right.run(stdin, fnrw, stderr)
+      let status = await this.right.run(exec, stdin, fnrw, stderr)
       let rw = new ReadWriter()
       let [s, err] = fnrw.readSync()
       if (err !== null) {
@@ -590,7 +591,7 @@
           return -2
         }
       }
-      status = await this.left.run(stdin, file, stderr)
+      status = await this.left.run(exec, stdin, file, stderr)
       file.close()
       
       return status
@@ -660,7 +661,7 @@
       }
       return [this, Error.unexpectedToken]
     }
-    async run(stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
+    async run(exec : Executor, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
       let rw = new ReadWriter()
       let status : number
       let first = true
@@ -669,11 +670,12 @@
           rw.write(' ')
         }
         first = false
-        status = await ast.run(stdin, rw, stderr)
+        status = await ast.run(exec, stdin, rw, stderr)
       }
       let [cmd, err] = rw.readSync()
       if (cmd !== '' || err !== null) {
         console.log('Command resolved:', cmd, err ? Error[err] : '')
+        exec(cmd, stdin, stdout, stderr)
       }
       return status
     }
@@ -698,10 +700,10 @@
       [command, err] = command.parse(t)
       return [command, err]
     }
-    async run(stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
+    async run(exec : Executor, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
       console.log('Script run')
       for (let ast of this.body) {
-        console.log('ran from script: ', await ast.run(stdin, stdout, stderr))
+        console.log('ran from script: ', await ast.run(exec, stdin, stdout, stderr))
       }
       return 0
     }
@@ -729,7 +731,7 @@
       }
       return Error.unknownError
     }
-    async run(stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
+    async run(exec : Executor, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
       // console.log('Ident run', this.text)
       stdout.write(this.text)
       return 0
@@ -781,7 +783,7 @@
     static async debug(input : string) {
       let [s, err] = await this.ParseString(input)
       console.log(s, Error[err])
-      s.run(null, null, null)
+      s.run(async (command : string, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> => { console.log('executed:', command); return 0 }, null, null, null)
     }
   }
   global.Parser = Parser
