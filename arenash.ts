@@ -9,6 +9,7 @@
   let localStorage = global.localStorage
   let ReadWriter = global.ReadWriter
   let Parser = global.Parser
+  let FileStream = global.FileStream
 
   // TODO: isatty?
   const CODE_STRING = 0
@@ -2277,7 +2278,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
           'pwd': {
             mode: 0b001,
             exec: function (args, stdin, stdout, stderr, wd, env) {
-              stdout(wd)
+              stdout.write(wd + '\n')
             }
           },
           'ls': {
@@ -2290,19 +2291,19 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                 let path = resolvePath(args[i], wd, env)
                 let dir = getDir(path)
                 if (dir === null) {
-                  stdout('ls: ' + args[i] + ': No such file or directory\n')
+                  stderr.write('ls: ' + args[i] + ': No such file or directory\n')
                   continue
                 }
                 if (args.length > 2) {
-                  stdout(args[i] + ':\n')
+                  stdout.write(args[i] + ':\n')
                 }
                 let content = Array.from(dir.contents.keys())
                 if (content.length === 0) {
                   continue
                 }
-                stdout(content.map(printableFilename(path)).join('  ') + '\n')
+                stdout.write(content.map(printableFilename(path)).join('  ') + '\n')
                 if (i < args.length - 1) {
-                  stdout('\n')
+                  stdout.write('\n')
                 }
               }
             }
@@ -2310,16 +2311,16 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
           'uname': {
             mode: 0b001,
             exec: function (args, stdin, stdout, stderr, wd, env) {
-              stdout('AshOS aosh')
+              stdout.write('AshOS aosh\n')
               // let flags = parseFlags(args)
-              // stdout(opts.join(' '))
+              // stdout.write(opts.join(' ') + '\n')
             }
           },
           'env': {
             mode: 0b001,
             exec: function (args, stdin, stdout, stderr, wd, env) {
               for (let key of env.keys()) {
-                stdout(key + '=' + env.get(key))
+                stdout.write(key + '=' + env.get(key) + '\n')
               }
             }
           },
@@ -2330,7 +2331,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                 for (let key of env.keys()) {
                   // TODO: consider making this more like real export output
                   // not really useful without declare, though
-                  stdout('export ' + key + '="' + env.get(key).replace(/"/g, '\\"') + '"')
+                  stdout.write('export ' + key + '="' + env.get(key).replace(/"/g, '\\"') + '"\n')
                 }
                 return
               }
@@ -2355,7 +2356,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
           'echo': {
             mode: 0b001,
             exec: function (args, stdin, stdout, stderr, wd, env) {
-              stdout(args.slice(1).join(' '))
+              stdout.write(args.slice(1).join(' ') + '\n')
             }
           },
           'aosh': {
@@ -2368,9 +2369,9 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
               let file = getFile(resolvePath(args[1], wd, env))
               if (file !== null && file.hasOwnProperty('data')) {
                 let prog = await progs.sh(dbgStdin, stdout, stderr, wd, new Environment(env), false, false)
-                prog.execute(file.data, dbgStdin, stdout, stderr, args, false)
+                await prog.execute(file.data, dbgStdin, stdout, stderr, args, false)
               } else {
-                stderr('File not found')
+                stderr.write('File not found\n')
               }
             }
           },
@@ -2386,14 +2387,14 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                 if (getObj(path) === null) {
                   let parent = getDirOf(path)
                   if (parent === null) {
-                    stderr('mkdir: parent: No such file or directory')
+                    stderr.write('mkdir: parent: No such file or directory\n')
                     continue
                   }
                   let dir = { contents: new Map() }
                   parent.contents.set(getFilename(path), dir)
                   files.set(path, dir)
                 } else {
-                  stderr('mkdir: ' + args[i] + ': File exists')
+                  stderr.write('mkdir: ' + args[i] + ': File exists\n')
                 }
               }
             }
@@ -2405,9 +2406,9 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                 let path = resolvePath(args[i], wd, env)
                 let obj = getObj(path)
                 if (obj === null) {
-                  stderr('rm: ' + args[i] + ': No such file')
+                  stderr.write('rm: ' + args[i] + ': No such file\n')
                 } else if (isDir(obj)) {
-                  stderr('rm: ' + args[i] + ': Is directory')
+                  stderr.write('rm: ' + args[i] + ': Is directory\n')
                 } else {
                   let parent = getDirOf(path)
                   parent.contents.delete(getFilename(path))
@@ -2419,25 +2420,25 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
             mode: 0b001,
             exec: function (args, stdin, stdout, stderr, wd, env) {
               if (args.length < 3) {
-                stderr('mv: nothing to move')
+                stderr.write('mv: nothing to move\n')
               }
               let destPath = resolvePath(args[args.length - 1], wd, env)
               let dest = getObj(destPath)
               if (dest === null || isFile(dest)) {
                 if (args.length > 3) {
-                  stderr('mv: Too many args for rename')
+                  stderr.write('mv: Too many args for rename\n')
                   return
                 }
                 dest = getDirOf(destPath)
                 if (dest === null) {
-                  stderr('mv: Unable to write to directory')
+                  stderr.write('mv: Unable to write to directory\n')
                   return
                 }
 
                 let path = resolvePath(args[1], wd, env)
                 let obj = getObj(path)
                 if (obj === null) {
-                  stderr('mv: ' + args[1] + ': No such file')
+                  stderr.write('mv: ' + args[1] + ': No such file\n')
                   return
                 } else {
                   let parent = getDirOf(path)
@@ -2450,14 +2451,14 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                 let path = resolvePath(args[i], wd, env)
                 let obj = getObj(path)
                 if (obj === null) {
-                  stderr('mv: ' + args[i] + ': No such file')
+                  stderr.write('mv: ' + args[i] + ': No such file\n')
                 } else if (isDir(obj)) {
                   let parent = getDirOf(path)
                   parent.contents.delete(getFilename(path))
                   files.delete(path)
                   dest.contents.set(getFilename(path), obj)
                   files.set(path, obj)
-                  stderr('mv: ' + args[i] + ': warning: nested directories will be broken until reload (TODO)')
+                  stderr.write('mv: ' + args[i] + ': warning: nested directories will be broken until reload (TODO)\n')
                 } else {
                   let parent = getDirOf(path)
                   parent.contents.delete(getFilename(path))
@@ -2472,16 +2473,16 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
               for (let i = 1; i < args.length; i++) {
                 let path = resolvePath(args[i], wd, env)
                 if (path === '/') {
-                  stderr('rmdir: cannot remove /')
+                  stderr.write('rmdir: cannot remove /\n')
                   return
                 }
                 let obj = getObj(path)
                 if (obj === null) {
-                  stderr('rmdir: ' + args[i] + ': No such directory')
+                  stderr.write('rmdir: ' + args[i] + ': No such directory\n')
                 } else if (isFile(obj)) {
-                  stderr('rmdir: ' + args[i] + ': Is file')
+                  stderr.write('rmdir: ' + args[i] + ': Is file\n')
                 } else if (obj.contents.size !== 0) {
-                  stderr('rmdir: ' + args[i] + ': Directory not empty')
+                  stderr.write('rmdir: ' + args[i] + ': Directory not empty\n')
                 } else {
                   let parent = getDirOf(path)
                   parent.contents.delete(getFilename(path))
@@ -2498,7 +2499,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                 if (getObj(path) === null) {
                   let parent = getDirOf(path)
                   if (parent === null) {
-                    stderr('touch: parent: No such file or directory')
+                    stderr.write('touch: parent: No such file or directory\n')
                     continue
                   }
                   let file = {
@@ -2507,7 +2508,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                   }
                   parent.contents.set(getFilename(path), file)
                 } else {
-                  stderr('touch: ' + args[i] + ': File exists')
+                  stderr.write('touch: ' + args[i] + ': File exists\n')
                 }
               }
             }
@@ -2530,13 +2531,13 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                   return
                 }
                 if (code === EOF) {
-                  stdout(typed + input)
+                  stdout.write(typed + input + '\n')
                   typed = ''
                   return
                 }
                 if (e.ctrlKey && e.key === 'd') {
                   if (typed !== '') {
-                    stdout(typed)
+                    stdout.write(typed + '\n')
                   }
                   typed = ''
                   cursorPos = 0
@@ -2555,7 +2556,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                   return
                 }
                 if (e.key === 'Enter') {
-                  stdout(typed + '\n')
+                  stdout.write(typed + '\n')
                   typed = ''
                   cursorPos = 0
                   dbgPrompt = typed
@@ -2574,20 +2575,22 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
             },
             exec: function (args, stdin, stdout, stderr, wd, env) {
               if (args.length === 1) {
-                // TODO: switch process to cat for input or have some kind of input hook')
+                // TODO: switch process to cat for input or have some kind of input hook
                 pushProg(this.prog(args, dbgStdin, stdout, stderr, wd, env))
                 return
               }
-              let file = getFile(resolvePath(args[1], wd, env))
-              if (file === null) {
-                stderr('cat: file not found\n')
-                return
+              for (let i = 1; i < args.length; i++) {
+                let file = getFile(resolvePath(args[i], wd, env))
+                if (file === null) {
+                  stderr.write('cat: file not found\n')
+                  return
+                }
+                if (!file.hasOwnProperty('data')) {
+                  stderr.write('cat: cannot read file\n')
+                  return
+                }
+                stdout.write(file.data)
               }
-              if (!file.hasOwnProperty('data')) {
-                stderr('cat: cannot read file\n')
-                return
-              }
-              stdout(file.data)
             }
           },
           'emacs': {
@@ -3027,6 +3030,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
       let that
       let shellArgs = ['-']
       let typed = ''
+      console.log(stdin, stdout, stderr)
       // let cursorPos = 0
       let clipboard = ''
       environment = environment || new Environment()
@@ -3045,275 +3049,296 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
       let historyPushed = false
       let dirstack = []
       let lastdir = wd
-      let subdata = ''
-      let _subout = function (data) {
-        subdata = subdata + data
-      }
-      // subout resets subdata and returns _subout which does the actual work
-      let subout = function () {
-        subdata = ''
-        return _subout
-      }
       let functions = new Map()
       let aliases = new Map()
       let varChars = /[a-zA-Z0-9_]/
-      let execute
+      let getFileStream = (filename : string) => {
+        let path = resolvePath(filename, wd, environment)
+        let file = getObj(path)
+        console.log('file stream made', filename)
+        if (file === null) {
+          let parent = getDirOf(path)
+          if (parent === null) {
+            stderr.write('write to file: parent: No such file or directory\n')
+          }
+          file = {
+            mode: 0b110,
+            data: ''
+          }
+          parent.contents.set(getFilename(path), file)
+        }
+        return new FileStream(filename, file.data, (content : string) => {
+          file.data = content
+          console.log('updated file', filename, file.data)
+        })
+      }
+      let makeRun;
+      let execute;
+      let runCommand;
+      makeRun = (execArgs, interactive) => {
+        return (command : string, stdin, stdout, stderr) : Promise<number> => {
+          return runCommand(command, stdin, stdout, stderr, execArgs, interactive)
+        }
+      }
       execute = async (script, stdin, stdout, stderr, execArgs, interactive) => {
-        let lines = script.split('\n')
-        for (let i = 0; i < lines.length; i++) {
-          let line = lines[i]
-          if (line === '') {
-            continue
-          }
-          if (interactive) {
-            stderr(that.prompt + line)
-          }
-          while (line[line.length - 1] === '\\' && i < lines.length - 1) {
-            // check for escaped newlines
-            i++
-            if (interactive) {
-              stderr(lines[i])
-            }
-            line = line.substring(0, line.length - 1) + ' ' + lines[i]
-          }
-          // parse substitutions
-          if (line.indexOf('`') !== -1 || line.indexOf('$') !== -1) {
-            let parsed = ''
-            let inCommand = false
-            let inVar = false
-            let inSub = 0
-            let command = ''
-            let varSoFar = ''
-            let sub = ''
-            for (let j = 0; j < line.length; j++) {
-              if (line[j] === '\\' && j < line.length - 1) {
-                j = j + 1
-                if (inCommand) {
-                  command = command + line[j]
-                } else {
-                  parsed = parsed + line[j]
-                }
-                continue
-              }
-              if (line[j] === '$') {
-                if (j < line.length - 2 && line[j + 1] === '(') {
-                  if (inSub > 0) {
-                    sub = sub + '$('
-                  }
-                  inSub++
-                  j = j + 1
-                  continue
-                } else if (j < line.length - 1) {
-                  if (!isNaN(line[j + 1])) {
-                    let n = line[j + 1]
-                    if (parseInt(n, 10) < execArgs.length) {
-                      parsed = parsed + execArgs[n]
-                    }
-                    j = j + 1
-                  } else {
-                    inVar = true
-                  }
-                  continue
-                }
-              }
-              if (line[j] === ')' && inSub > 0) {
-                inSub--
-                if (inSub === 0) {
-                  await execute(sub, stdin, subout(), stderr, shellArgs, false)
-                  parsed = parsed + subdata
-                  continue
-                }
-              }
-              if (line[j] === '`') {
-                if (inCommand) {
-                  inCommand = false
-                  await execute(command, stdin, subout(), stderr, shellArgs, false)
-                  parsed = parsed + subdata
-                } else {
-                  inCommand = true
-                }
-                continue
-              }
-              if (inVar) {
-                if (varChars.test(line[j])) {
-                  varSoFar = varSoFar + line[j]
-                  continue
-                } else {
-                  inVar = false
-                  if (environment.has(varSoFar)) {
-                    parsed = parsed + environment.get(varSoFar)
-                  }
-                }
-              }
+        let [s, err] = await Parser.ParseString(script)
+        s.getFile = getFileStream
+        if (interactive) {
+          stdout.write(that.prompt + script + '\n')
+        }
+        return await s.run(makeRun(execArgs, interactive), stdin, stdout, stderr)
+      }
+      runCommand = async (line, stdin, stdout, stderr, execArgs, interactive) : Promise<number> => {
+        if (line === '') {
+          return 0
+        }
+        // parse substitutions
+        if (line.indexOf('`') !== -1 || line.indexOf('$') !== -1) {
+          let parsed = ''
+          let inCommand = false
+          let inVar = false
+          let inSub = 0
+          let command = ''
+          let varSoFar = ''
+          let sub = ''
+          for (let j = 0; j < line.length; j++) {
+            if (line[j] === '\\' && j < line.length - 1) {
+              j = j + 1
               if (inCommand) {
                 command = command + line[j]
-                continue
-              }
-              if (inSub > 0) {
-                sub = sub + line[j]
-                continue
-              }
-              parsed = parsed + line[j]
-            }
-            if (inVar) {
-              let asInt = parseInt(varSoFar, 10)
-              if (!isNaN(asInt) && asInt.toString() === varSoFar) {
-                parsed = asInt < execArgs.length ? parsed + execArgs[asInt] : parsed
               } else {
-                parsed = parsed + (environment.has(varSoFar) ? environment.get(varSoFar) : '')
+                parsed = parsed + line[j]
               }
-            }
-            if (inCommand || inSub > 0) {
-              dbg('TODO: take more lines of input')
-            }
-            line = parsed
-          }
-
-          // parse line
-          // TODO: output redirection, complex scripting
-          let args = getArgs(line)
-          if (args.length > 0) {
-            if (args[0][0] === '#') {
               continue
             }
-            if (args[0].indexOf('/') !== -1) {
-              // path
-              let resolved = resolvePath(args[0], wd, environment)
-              if (files.has(resolved)) {
-                // directory
-                stderr('-: ' + args[0] + ': Is a directory')
+            if (line[j] === '$') {
+              if (j < line.length - 2 && line[j + 1] === '(') {
+                if (inSub > 0) {
+                  sub = sub + '$('
+                }
+                inSub++
+                j = j + 1
+                continue
+              } else if (j < line.length - 1) {
+                if (!isNaN(line[j + 1])) {
+                  let n = line[j + 1]
+                  if (parseInt(n, 10) < execArgs.length) {
+                    parsed = parsed + execArgs[n]
+                  }
+                  j = j + 1
+                } else {
+                  inVar = true
+                }
                 continue
               }
-              let file = getFile(resolved)
-              if (file !== null) {
-                // if ((file.mode & 0b001) !== 0) {
+            }
+            if (line[j] === ')' && inSub > 0) {
+              inSub--
+              if (inSub === 0) {
+                let rw = new ReadWriter()
+                await execute(sub, stdin, rw, stderr, shellArgs, false)
+                parsed = parsed + rw.readSync()
+                continue
+              }
+            }
+            if (line[j] === '`') {
+              if (inCommand) {
+                inCommand = false
+                let rw = new ReadWriter()
+                await execute(command, stdin, rw, stderr, shellArgs, false)
+                parsed = parsed + rw.readSync()
+              } else {
+                inCommand = true
+              }
+              continue
+            }
+            if (inVar) {
+              if (varChars.test(line[j])) {
+                varSoFar = varSoFar + line[j]
+                continue
+              } else {
+                inVar = false
+                if (environment.has(varSoFar)) {
+                  parsed = parsed + environment.get(varSoFar)
+                }
+              }
+            }
+            if (inCommand) {
+              command = command + line[j]
+              continue
+            }
+            if (inSub > 0) {
+              sub = sub + line[j]
+              continue
+            }
+            parsed = parsed + line[j]
+          }
+          if (inVar) {
+            let asInt = parseInt(varSoFar, 10)
+            if (!isNaN(asInt) && asInt.toString() === varSoFar) {
+              parsed = asInt < execArgs.length ? parsed + execArgs[asInt] : parsed
+            } else {
+              parsed = parsed + (environment.has(varSoFar) ? environment.get(varSoFar) : '')
+            }
+          }
+          if (inCommand || inSub > 0) {
+            dbg('TODO: take more lines of input')
+          }
+          line = parsed
+        }
+
+        // parse line
+        // TODO: output redirection, complex scripting
+        let args = getArgs(line)
+        if (args.length > 0) {
+          if (args[0][0] === '#') {
+            return 0
+          }
+          if (args[0].indexOf('/') !== -1) {
+            // path
+            let resolved = resolvePath(args[0], wd, environment)
+            if (files.has(resolved)) {
+              // directory
+              stderr.write('-: ' + args[0] + ': Is a directory\n')
+              return 1
+            }
+            let file = getFile(resolved)
+            if (file !== null) {
+              // if ((file.mode & 0b001) !== 0) {
+              if (file.hasOwnProperty('exec')) {
+                let status = file.exec(args, stdin, stdout, stderr, wd, environment)
+                if (status instanceof Promise) {
+                  return await status
+                }
+                return status
+              } else {
+                // TODO: make new shell here instead of reusing?
+                return await execute(file.data, stdin, stdout, stderr, args, false)
+              }
+              // } else {
+              //   stderr.write('-: ' + args[0] + ': Is a file\n')
+              // }
+            }
+            return 0
+          }
+
+          // builtin
+          if (aliases.has(args[0])) {
+            Array.prototype.splice.apply(args, [0, 1].concat(aliases.get(args[0])))
+          }
+
+          if (args[0] === 'cd' || args[0] === 'pushd') {
+            if (args.length === 1) {
+              wd = resolvePath('~', wd, environment)
+              return 0
+            }
+            if (args[1] === '-') {
+              args[1] = lastdir
+              stdout.write(lastdir + '\n')
+            }
+            let path = resolvePath(args[1], wd, environment)
+            if (getFile(path) !== null) {
+              stderr.write('-: cd: ' + args[1] + ': Not a directory\n')
+              return 1
+            }
+            if (!files.has(path)) {
+              stderr.write('-: cd: ' + args[1] + ': No such file or directory\n')
+              return 2
+            }
+            if (args[0] === 'pushd') {
+              dirstack.unshift(wd)
+              stdout.write(path + ' ' + dirstack.join(' ') + '\n')
+            }
+            lastdir = wd
+            wd = path
+            return 0
+          } else if (args[0] === 'popd') {
+            let path = dirstack.shift()
+            if (getFile(path) !== null) {
+              stderr.write('-: cd: ' + args[1] + ': Not a directory\n')
+              return 1
+            }
+            if (!files.has(path)) {
+              stderr.write('-: cd: ' + args[1] + ': No such file or directory\n')
+              return 2
+            }
+            lastdir = wd
+            wd = path
+            stdout.write(wd + ' ' + dirstack.join(' ') + '\n')
+            return 0
+          } else if (args[0] === 'dirs') {
+            stdout.write(wd + ' ' + dirstack.join(' ') + '\n')
+            return 0
+          } else if (args[0] === 'exit') {
+            if (dbgStack.length > 1) {
+              popProg()
+            } else {
+              dbgActive = false
+            }
+            return 0
+          } else if (args[0] === 'function') {
+            let parts = /function ([^\{]+) \{([^\}]*)\}/.exec(line)
+            if (parts === null) {
+              stderr.write('function: syntax error\n')
+              return 1
+            }
+            functions.set(parts[1], parts[2])
+            return 0
+          } else if (args[0] === 'alias') {
+            if (args.length === 1) {
+              for (let key of aliases.keys()) {
+                stdout.write('alias ' + key + '=\'' + aliases.get(key).join(' ') + '\'\n')
+              }
+              return 0
+            }
+            for (let arg = 1; arg < args.length; arg++) {
+              let i = args[arg].indexOf('=')
+              if (i === -1) {
+                if (!aliases.has(args[arg])) {
+                  stderr.write('-: alias: ' + args[arg] + ': not found\n')
+                  continue
+                }
+                stdout.write('alias ' + args[arg] + '=\'' + aliases.get(args[arg]).join(' ') + '\'\n')
+                continue
+              }
+              aliases.set(args[arg].substring(0, i), getArgs(args[arg].substring(i + 1)))
+              continue
+            }
+            return 0
+          }
+
+          if (functions.has(args[0])) {
+            let status = execute(functions.get(args[0]), stdin, stdout, stderr, args, false)
+            if (status instanceof Promise) {
+              return await status
+            }
+            return status
+          }
+
+          // bin
+          let paths = environment.get('PATH').split(':')
+          let found = false
+          for (let path of paths) {
+            let file = getFile(path + '/' + args[0])
+            if (file !== null) {
+              if ((file.mode & 0b001) !== 0) {
                 if (file.hasOwnProperty('exec')) {
                   file.exec(args, stdin, stdout, stderr, wd, environment)
                 } else {
                   // TODO: make new shell here instead of reusing?
                   await execute(file.data, stdin, stdout, stderr, args, false)
                 }
-                // } else {
-                //   stderr('-: ' + args[0] + ': Is a file')
-                // }
-              }
-              continue
-            }
-
-            // builtin
-            if (aliases.has(args[0])) {
-              Array.prototype.splice.apply(args, [0, 1].concat(aliases.get(args[0])))
-            }
-
-            if (args[0] === 'cd' || args[0] === 'pushd') {
-              if (args.length === 1) {
-                wd = resolvePath('~', wd, environment)
-                continue
-              }
-              if (args[1] === '-') {
-                args[1] = lastdir
-                stdout(lastdir)
-              }
-              let path = resolvePath(args[1], wd, environment)
-              if (getFile(path) !== null) {
-                stderr('-: cd: ' + args[1] + ': Not a directory')
-                continue
-              }
-              if (!files.has(path)) {
-                stderr('-: cd: ' + args[1] + ': No such file or directory')
-                continue
-              }
-              if (args[0] === 'pushd') {
-                dirstack.unshift(wd)
-                stdout(path + ' ' + dirstack.join(' '))
-              }
-              lastdir = wd
-              wd = path
-              continue
-            } else if (args[0] === 'popd') {
-              let path = dirstack.shift()
-              if (getFile(path) !== null) {
-                stderr('-: cd: ' + args[1] + ': Not a directory')
-                continue
-              }
-              if (!files.has(path)) {
-                stderr('-: cd: ' + args[1] + ': No such file or directory')
-                continue
-              }
-              lastdir = wd
-              wd = path
-              stdout(wd + ' ' + dirstack.join(' '))
-              continue
-            } else if (args[0] === 'dirs') {
-              stdout(wd + ' ' + dirstack.join(' '))
-              continue
-            } else if (args[0] === 'exit') {
-              if (dbgStack.length > 1) {
-                popProg()
-              } else {
-                dbgActive = false
-              }
-              continue
-            } else if (args[0] === 'function') {
-              let parts = /function ([^\{]+) \{([^\}]*)\}/.exec(line)
-              if (parts === null) {
-                stderr('function: syntax error')
-                continue
-              }
-              functions.set(parts[1], parts[2])
-              continue
-            } else if (args[0] === 'alias') {
-              if (args.length === 1) {
-                for (let key of aliases.keys()) {
-                  stdout('alias ' + key + '=\'' + aliases.get(key).join(' ') + '\'')
-                }
-                continue
-              }
-              for (let arg = 1; arg < args.length; arg++) {
-                let i = args[arg].indexOf('=')
-                if (i === -1) {
-                  if (!aliases.has(args[arg])) {
-                    stdout('-: alias: ' + args[arg] + ': not found')
-                    continue
-                  }
-                  stdout('alias ' + args[arg] + '=\'' + aliases.get(args[arg]).join(' ') + '\'')
-                  continue
-                }
-                aliases.set(args[arg].substring(0, i), getArgs(args[arg].substring(i + 1)))
-                continue
-              }
-              continue
-            }
-
-            if (functions.has(args[0])) {
-              await execute(functions.get(args[0]), stdin, stdout, stderr, args, false)
-              continue
-            }
-
-            // bin
-            let paths = environment.get('PATH').split(':')
-            let found = false
-            for (let path of paths) {
-              let file = getFile(path + '/' + args[0])
-              if (file !== null) {
-                if ((file.mode & 0b001) !== 0) {
-                  if (file.hasOwnProperty('exec')) {
-                    file.exec(args, stdin, stdout, stderr, wd, environment)
-                  } else {
-                    // TODO: make new shell here instead of reusing?
-                    await execute(file.data, stdin, stdout, stderr, args, false)
-                  }
-                  found = true
-                  break
-                }
+                found = true
+                break
               }
             }
-            if (!found) {
-              stdout('-: ' + args[0] + ': command not found')
-            }
+          }
+          if (!found) {
+            stderr.write('-: ' + args[0] + ': command not found\n')
           }
         }
       }
+          
       let lastCtrl = null
       let lastKey = ''
       let controlKeys = map({
@@ -3554,8 +3579,8 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
             cursorPos = wordStart + 1 + matches[0].length
           } else if (lastKey === 'Tab') {
             if (matches.length > 0) {
-              stdout(that.prompt + typed)
-              stdout(matches.join('  '))
+              stderr.write(that.prompt + typed + '\n')
+              stderr.write(matches.join('  ') + '\n')
             }
           } else if (matches.length > 1) {
             let checking = fn.length
@@ -3610,7 +3635,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
             controlKeys.get(e.key)(e)
             lastCtrl = e.key
           }
-        } else if (e.keyCode === 13) {
+        } else if (e.keyCode === 13) { // enter
           if (history.length === 0 || (history[history.length - 1] !== typed && !historyPushed)) {
             history.push(typed)
           }
@@ -3646,7 +3671,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
       }
       stdin(input)
       /* if (interactive) {
-        stdout('motd')
+        stderr.write('motd\n')
       } */
       if (environment.has('HOME')) {
         if (login) {
@@ -3699,24 +3724,57 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
         str = str + args[i].toString()
       }
     }
-    shell.stdout(str)
+    shell.stderr.write(str + '\n')
   }
   global.dbg = dbg
   global.dbgTimes = dbgTimes
-  let dbgStdout = (data) => {
-    if (data.indexOf('\n') === -1 || data.indexOf('\n') === data.length - 1) {
-      // note: ignores newline at end of line if it's the only newline
-      dbgLog.push(data)
-      dbgTimes.push(Date.now())
-    } else {
-      let lines = data.split('\n')
-      let time = Date.now()
-      for (let i = 0; i < lines.length; i++) {
-        dbgLog.push(lines[i])
-        dbgTimes.push(time)
+  let dbgStdout = new ReadWriter()
+  ;(async () => {
+    let lastNewline = true
+    while (true) {
+      let [data, err] = await dbgStdout.read()
+      if (err !== null) {
+        console.log('Error in dbgStdout:', err)
+        break
+      }
+      if (data.indexOf('\n') === data.length - 1) {
+        // probably most common case.. print one line
+        if (lastNewline) {
+          dbgLog.push(data.substring(0, data.length - 1))
+          dbgTimes.push(Date.now())
+        } else {
+          dbgLog[dbgLog.length - 1] += data.substring(0, data.length - 1)
+          dbgTimes[dbgTimes.length - 1] = Date.now()
+        }
+        lastNewline = true
+      } else if (data.indexOf('\n') !== -1) {
+        let lines = data.split('\n')
+        let time = Date.now()
+        for (let i = 0; i < lines.length; i++) {
+          if (i === 0 && !lastNewline) {
+            dbgLog[dbgLog.length - 1] += lines[i]
+            dbgTimes[dbgTimes.length - 1] = time
+            continue
+          }
+          if (i === lines.length - 1 && data[data.length - 1] === '\n') {
+            break
+          }
+          dbgLog.push(lines[i])
+          dbgTimes.push(time)
+        }
+        lastNewline = data[data.length - 1] === '\n'
+      } else {
+        if (lastNewline) {
+          dbgLog.push(data)
+          dbgTimes.push(Date.now())
+        } else {
+          dbgLog[dbgLog.length - 1] += data
+          dbgTimes[dbgTimes.length - 1] = Date.now()
+        }
+        lastNewline = false
       }
     }
-  }
+  })()
   pushProg(await progs.sh(dbgStdin, dbgStdout, dbgStdout, null, null, true, true))
   shell = dbgProg
   dbg('Hi!')

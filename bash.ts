@@ -5,8 +5,10 @@
     closed,
     unexpectedEof,
     unexpectedToken,
-    unknownError
+    unknownError,
+    unknownToken
   }
+  global.BashError = Error
   function delay(ms: number) {
     return new Promise(resolve => setTimeout(resolve, ms));
   }
@@ -218,7 +220,7 @@
     '|': {
       '|': TokenKind.pipe,
       '||': TokenKind.pipepipe,
-      '|&': TokenKind.pipeamp
+      // '|&': TokenKind.pipeamp
     },
     '&': {
       '&': TokenKind.amp,
@@ -232,19 +234,19 @@
       '>': TokenKind.gt,
       '>>': TokenKind.gtgt
     },
-    '#': TokenKind.hash,
-    '$': {
-      '$': TokenKind.dol,
-      '$(': TokenKind.sub
-    },
-    '{': TokenKind.lbrace,
-    '}': TokenKind.rbrace,
-    ';': TokenKind.semicolon,
+    // '#': TokenKind.hash,
+    // '$': {
+    //   '$': TokenKind.dol,
+    //   '$(': TokenKind.sub
+    // },
+    // '{': TokenKind.lbrace,
+    // '}': TokenKind.rbrace,
+    ';': TokenKind.newline,
     '\n': TokenKind.newline,
     '\\': TokenKind.backslash,
-    '\'': TokenKind.quot,
-    '"': TokenKind.dblquot,
-    '`': TokenKind.backtick
+    // '\'': TokenKind.quot,
+    // '"': TokenKind.dblquot,
+    // '`': TokenKind.backtick
   }
   let notOperator = (s : string) => !operators.hasOwnProperty(s)
   let nonOpIdent = (s : string) => s !== ' ' && s !== '\t' && s !== '\v' && !operators.hasOwnProperty(s)
@@ -477,6 +479,13 @@
     parent : AST
     left : AST
     right : AST
+    findScript() : Script {
+      let parent : AST = this.parent
+      while (parent !== null && !(parent instanceof Script)) {
+        parent = parent.parent
+      }
+      return <Script>parent
+    }
     constructor(parent : AST, left : AST, right: AST) {
       this.parent = parent
       this.left = left
@@ -512,9 +521,10 @@
   class Pipe extends Join {
     async run(exec : Executor, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
       let rw = new ReadWriter()
-      let waiting = this.left.run(exec, stdin, rw, stderr)
-      let status = await this.right.run(exec, rw, stdout, stderr)
-      status = await waiting
+      let left = this.left.run(exec, stdin, rw, stderr)
+      let right = this.right.run(exec, rw, stdout, stderr)
+      let status = await Promise.race([left, right])
+      rw.close()
       return status
     }
   }
@@ -538,32 +548,37 @@
   }
   class File extends ReadWriter {
     filename : string
-    constructor(filename : string, content? : string) {
+    changed : (content : string) => void = null
+    content : string = ''
+    constructor(filename : string, content? : string, changed? : (content : string) => void) {
       super()
       this.filename = filename
-      this.init()
+      this.changed = changed
+      // this.init()
       if (content) {
         this.content = content
-        this.write(content)
+        super.write(content)
       }
     }
-    content : string = ''
-    async init() {
+    /* async init() {
       while (true) {
         let [s, err] = await this.read()
         this.content += s
+        this.changed && this.changed(this.content)
         if (err !== null) {
           console.log(this.filename, 'written', this.content)
           return
         }
       }
-    }
+    } */
     write(s : string) : Error {
       let err = super.write(s)
       if (err !== null) {
         return err
       }
       this.content += s
+      console.log('written', this.content, this.changed)
+      this.changed && this.changed(this.content)
       return null
     }
     clear() : Error {
@@ -571,9 +586,11 @@
         return this.err
       }
       this.content = ''
+      this.changed && this.changed(this.content)
       return null
     }
   }
+  global.FileStream = File
   class Write extends Join {
     clear = true
     async run(exec : Executor, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
@@ -584,7 +601,7 @@
       if (err !== null) {
         return -1
       }
-      let file = new File(s)
+      let file = this.findScript().getFile(s)
       if (this.clear) {
         err = file.clear()
         if (err !== null) {
@@ -592,20 +609,25 @@
         }
       }
       status = await this.left.run(exec, stdin, file, stderr)
-      file.close()
+      err = file.close()
       
-      return status
+      return status !== 0 ? status : (err === null ? 0 : 1)
     }
   }
   class Append extends Write {
     clear = false
   }
-  let joinTokens : {[kind : number]: typeof Join} = {}
-  joinTokens[TokenKind.gt] = Write
-  joinTokens[TokenKind.gtgt] = Append
-  joinTokens[TokenKind.pipe] = Pipe
-  joinTokens[TokenKind.pipepipe] = Or
-  joinTokens[TokenKind.ampamp] = And
+  let joinTokens : {[kind : number]: typeof Join} = {
+    [TokenKind.gt]: Write,
+    [TokenKind.gtgt]: Append,
+    [TokenKind.pipe]: Pipe,
+    [TokenKind.pipepipe]: Or,
+    [TokenKind.ampamp]: And
+  }
+  let joinFile : {[kind : number]: boolean} = {
+    [TokenKind.gt]: true,
+    [TokenKind.gtgt]: true
+  }
   
   class Command extends Sequence {
     joined : boolean = false
@@ -613,9 +635,17 @@
     parse(t : Token) : [AST, Error] {
       let command : Command
       let join : Join
+      let parent : AST
       switch (t.kind) {
         case TokenKind.newline:
-          return [this.parent, null]
+          parent = this.parent
+          while (parent !== null && !(parent instanceof Script)) {
+            parent = parent.parent
+          }
+          if (parent === null) {
+            return [null, Error.unknownError]
+          }
+          return [parent, null]
         case TokenKind.identifier:
           if (this.joined) {
             return [null, Error.unexpectedToken]
@@ -632,7 +662,7 @@
           command.push(cmd)
           return [cmd, null]
         case TokenKind.rparen:
-          let parent : AST = this.parent
+          parent = this.parent
           while (parent !== null && !((parent instanceof Command) && (<Command>parent).paren)) {
             parent = parent.parent
           }
@@ -653,13 +683,13 @@
         if (err !== null) {
           return [null, err]
         }
-        command = new Command(this)
+        command = (joinFile.hasOwnProperty(t.kind) ? new NotCommand(this) : new Command(this))
         join = new joinTokens[t.kind](this.parent, this, command)
         this.parent.push(join)
         // console.log('pushed', join)
         return [command, null]
       }
-      return [this, Error.unexpectedToken]
+      return [this, Error.unknownToken]
     }
     async run(exec : Executor, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
       let rw = new ReadWriter()
@@ -668,8 +698,9 @@
       for (let ast of this.body) {
         if (!first) {
           rw.write(' ')
+        } else {
+          first = false
         }
-        first = false
         status = await ast.run(exec, stdin, rw, stderr)
       }
       let [cmd, err] = rw.readSync()
@@ -680,13 +711,30 @@
       return status
     }
   }
-  class ParenCommand extends Command {
+  class NotCommand extends Command {
+    async run(exec : Executor, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
+      let rw = new ReadWriter()
+      let status : number
+      let first = true
+      for (let ast of this.body) {
+        if (!first) {
+          stdout.write(' ')
+        } else {
+          first = false
+        }
+        status = await ast.run(exec, stdin, stdout, stderr)
+      }
+      return status
+    }
+  }
+  class ParenCommand extends NotCommand {
     constructor(parent : AST) {
       super(parent)
       this.paren = true
     }
   }
   class Script extends Command {
+    getFile = (filename : string) : File => { return new File(filename) }
     constructor() {
       super(null)
     }
@@ -763,14 +811,14 @@
       }*/
       return <[Script, Error]>[script, err]
     }
-    static async Parse(input : Reader) : Promise<[AST, Error]> {
+    static async Parse(input : Reader) : Promise<[Script, Error]> {
       let s = new Scanner(input)
       let l = new Lexer(s)
       let p = new Parser(l)
 
       return p.parse()
     }
-    static async ParseString(input : string) : Promise<[AST, Error]> {
+    static async ParseString(input : string) : Promise<[Script, Error]> {
       let r = new ReadWriter()
       r.write(input)
       r.close()
