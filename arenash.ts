@@ -1,4 +1,4 @@
-;(function (global) {
+;(async function (global) {
   'use strong'
   // "imports"
   let vec2 = global.vec2
@@ -2360,14 +2360,14 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
           },
           'aosh': {
             mode: 0b001,
-            exec: function (args, stdin, stdout, stderr, wd, env) {
+            exec: async function (args, stdin, stdout, stderr, wd, env) {
               if (args.length === 1) {
-                pushProg(progs.sh(dbgStdin, stdout, stderr, wd, new Environment(env), true, false))
+                pushProg(await progs.sh(dbgStdin, stdout, stderr, wd, new Environment(env), true, false))
                 return
               }
               let file = getFile(resolvePath(args[1], wd, env))
               if (file !== null && file.hasOwnProperty('data')) {
-                let prog = progs.sh(dbgStdin, stdout, stderr, wd, new Environment(env), false, false)
+                let prog = await progs.sh(dbgStdin, stdout, stderr, wd, new Environment(env), false, false)
                 prog.execute(file.data, dbgStdin, stdout, stderr, args, false)
               } else {
                 stderr('File not found')
@@ -3023,7 +3023,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
   })
 
   progs = {
-    sh: (stdin, stdout, stderr, wd, environment, interactive, login) => {
+    sh: async (stdin, stdout, stderr, wd, environment, interactive, login) => {
       let that
       let shellArgs = ['-']
       let typed = ''
@@ -3058,7 +3058,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
       let aliases = new Map()
       let varChars = /[a-zA-Z0-9_]/
       let execute
-      execute = (script, stdin, stdout, stderr, execArgs, interactive) => {
+      execute = async (script, stdin, stdout, stderr, execArgs, interactive) => {
         let lines = script.split('\n')
         for (let i = 0; i < lines.length; i++) {
           let line = lines[i]
@@ -3119,7 +3119,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
               if (line[j] === ')' && inSub > 0) {
                 inSub--
                 if (inSub === 0) {
-                  execute(sub, stdin, subout(), stderr, shellArgs, false)
+                  await execute(sub, stdin, subout(), stderr, shellArgs, false)
                   parsed = parsed + subdata
                   continue
                 }
@@ -3127,7 +3127,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
               if (line[j] === '`') {
                 if (inCommand) {
                   inCommand = false
-                  execute(command, stdin, subout(), stderr, shellArgs, false)
+                  await execute(command, stdin, subout(), stderr, shellArgs, false)
                   parsed = parsed + subdata
                 } else {
                   inCommand = true
@@ -3191,7 +3191,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                   file.exec(args, stdin, stdout, stderr, wd, environment)
                 } else {
                   // TODO: make new shell here instead of reusing?
-                  execute(file.data, stdin, stdout, stderr, args, false)
+                  await execute(file.data, stdin, stdout, stderr, args, false)
                 }
                 // } else {
                 //   stderr('-: ' + args[0] + ': Is a file')
@@ -3286,7 +3286,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
             }
 
             if (functions.has(args[0])) {
-              execute(functions.get(args[0]), stdin, stdout, stderr, args, false)
+              await execute(functions.get(args[0]), stdin, stdout, stderr, args, false)
               continue
             }
 
@@ -3301,7 +3301,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                     file.exec(args, stdin, stdout, stderr, wd, environment)
                   } else {
                     // TODO: make new shell here instead of reusing?
-                    execute(file.data, stdin, stdout, stderr, args, false)
+                    await execute(file.data, stdin, stdout, stderr, args, false)
                   }
                   found = true
                   break
@@ -3600,7 +3600,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
         'Tab': '_Tab' // kind of a hacky workaround.. this map should probably just hold functions
       })
       let input
-      input = (e, code) => {
+      input = async (e, code) => {
         stdin(input)
         if (!e.ctrlKey) {
           lastCtrl = null
@@ -3623,7 +3623,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
           if (typed.length === 0) {
             dbgActive = false
           } else {
-            execute(typed, stdin, stdout, stderr, shellArgs, true)
+            await execute(typed, stdin, stdout, stderr, shellArgs, true)
           }
           typed = ''
         } else if (isPrintable(e.keyCode)) {
@@ -3652,23 +3652,23 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
         if (login) {
           let file = getFile(environment.get('HOME') + '/.profile')
           if (file !== null) {
-            execute(file.data, stdin, stdout, stderr, shellArgs, false)
+            await execute(file.data, stdin, stdout, stderr, shellArgs, false)
           }
 
           file = getFile('/etc/profile')
           if (file !== null) {
-            execute(file.data, stdin, stdout, stderr, shellArgs, false)
+            await execute(file.data, stdin, stdout, stderr, shellArgs, false)
           }
         }
         if (interactive) {
           let file = getFile(environment.get('HOME') + '/.rc')
           if (file !== null) {
-            execute(file.data, stdin, stdout, stderr, shellArgs, false)
+            await execute(file.data, stdin, stdout, stderr, shellArgs, false)
           }
 
           file = getFile('/etc/rc')
           if (file !== null) {
-            execute(file.data, stdin, stdout, stderr, shellArgs, false)
+            await execute(file.data, stdin, stdout, stderr, shellArgs, false)
           }
         }
       }
@@ -3717,7 +3717,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
       }
     }
   }
-  pushProg(progs.sh(dbgStdin, dbgStdout, dbgStdout, null, null, true, true))
+  pushProg(await progs.sh(dbgStdin, dbgStdout, dbgStdout, null, null, true, true))
   shell = dbgProg
   dbg('Hi!')
 
