@@ -706,7 +706,12 @@
       let [cmd, err] = rw.readSync()
       if (cmd !== '' || err !== null) {
         console.log('Command resolved:', cmd, err ? Error[err] : '')
-        exec(cmd, stdin, stdout, stderr)
+        let promise = exec(cmd, stdin, stdout, stderr)
+        promise.then((v) => console.log('finished in exec', v))
+        promise.catch((v) => console.log('caught in exec', v))
+        status = await promise
+        console.log('done awaiting in bashast', promise, status)
+        return status
       }
       return status
     }
