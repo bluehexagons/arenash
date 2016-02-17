@@ -194,6 +194,8 @@
     ampamp,
     lt,
     ltlt,
+    ltlparen,
+    ltltlt,
     gt,
     gtgt,
     hash,
@@ -208,7 +210,13 @@
     dblquot,
     backtick,
     sub,
-    pipeamp
+    pipeamp,
+    oneamp,
+    gtamp,
+    redirect1,
+    redirect2,
+    redirect1to2,
+    redirect2to1
   }
   type op = {[char : string]: (TokenKind | op)};
   // todo: algorithm doesn't recurse right through this tree
@@ -220,7 +228,7 @@
     '|': {
       '|': TokenKind.pipe,
       '||': TokenKind.pipepipe,
-      // '|&': TokenKind.pipeamp
+      '|&': TokenKind.pipeamp // TODO
     },
     '&': {
       '&': TokenKind.amp,
@@ -228,25 +236,48 @@
     },
     '<': {
       '<': TokenKind.lt,
-      '<<': TokenKind.ltlt
+      '<(': TokenKind.ltlparen, // TODO process redirection (returns a "file name" that's a FIFO buffer)
+      '<<': {
+        '<<': TokenKind.ltlt, // TODO https://www.linuxquestions.org/questions/linux-newbie-8/what-does-the-double-less-than-sign-means-in-creating-a-new-file-with-cat-828335/
+        // << will cause a special shell command that reads a chunk of data line by line?
+        '<<<': TokenKind.ltltlt // TODO: only scan one identifier? (for a lot of these)
+      }
     },
+    // note: because I'm lazy and it's easier with current lexer, using own syntax inspired by C shell... bad idea?
     '>': {
       '>': TokenKind.gt,
-      '>>': TokenKind.gtgt
+      '>>': TokenKind.gtgt,
+      '>&': TokenKind.gtamp // TODO write stdout and stderr
     },
+    /*'1': {
+      '1>': {
+        '1>': TokenKind.redirect1,
+        '1>&': {
+          '1>&2': TokenKind.redirect1to2
+        }
+      }
+    },
+    '2': {
+      '2>': {
+        '2>': TokenKind.redirect2,
+        '2>&': {
+          '2>&1': TokenKind.redirect2to1
+        }
+      }
+    },*/
     // '#': TokenKind.hash,
-    // '$': {
-    //   '$': TokenKind.dol,
-    //   '$(': TokenKind.sub
-    // },
+    '$': {
+      '$': TokenKind.dol,
+      '$(': TokenKind.sub
+    },
     // '{': TokenKind.lbrace,
     // '}': TokenKind.rbrace,
-    ';': TokenKind.newline,
+    ';': TokenKind.semicolon,
     '\n': TokenKind.newline,
     '\\': TokenKind.backslash,
     // '\'': TokenKind.quot,
     // '"': TokenKind.dblquot,
-    // '`': TokenKind.backtick
+    '`': TokenKind.backtick
   }
   let notOperator = (s : string) => !operators.hasOwnProperty(s)
   let nonOpIdent = (s : string) => s !== ' ' && s !== '\t' && s !== '\v' && !operators.hasOwnProperty(s)
@@ -288,6 +319,17 @@
         return val
       }
 
+      /* let actuallyOperator = false // this just needs to be redone to properly recurse backward through tree.. dumb hacky workaround
+      let unread = ''
+      if (Scanner.test.digit(c)) {
+        let [digit, err] = await this.scanner.read()
+        ;[c, err] = await this.scanner.peek()
+        if (err !== null && operators[digit + c]) {
+          actuallyOperator = true
+        } else {
+          unread = digit
+        }
+      } */
       if (notOperator(c)) {
         if (Scanner.test.whitespace(c)) {
           let [s, err] = await this.scanner.scan(Scanner.test.whitespace)
@@ -366,6 +408,7 @@
         kind: tok,
         value: c
       }
+      
       return val
     }
     async next() : Promise<[Token, Error]> {
@@ -431,14 +474,17 @@
     join = 1 << 1,
     ident = 1 << 2
   }
-  type Executor = (command : string, stdin : Reader, stdout : Writer, stderr : Writer) => Promise<number>
+  interface Host {
+    exec : (command : string, stdin : Reader, stdout : Writer, stderr : Writer) => Promise<number>
+    env : (name : string) => string
+  }
   interface AST {
     kind : NodeKind
     parent : AST
     parse(t : Token) : [AST, Error]
     pop() : [AST, Error]
     push(ast : AST) : Error
-    run(exec : Executor, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number>
+    run(host : Host, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number>
   }
   class Sequence implements AST {
     kind = NodeKind.sequence
@@ -466,10 +512,10 @@
       this.body.push(ast)
       return null
     }
-    async run(exec : Executor, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
+    async run(host : Host, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
       console.log('Generic Sequence run')
       for (let ast of this.body) {
-        console.log('ran: ', await ast.run(exec, stdin, stdout, stderr))
+        console.log('ran: ', await ast.run(host, stdin, stdout, stderr))
       }
       return 0
     }
@@ -510,38 +556,38 @@
       this.right = ast
       return null
     }
-    async run(exec : Executor, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
+    async run(host : Host, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
       console.log('Generic Join run')
-      let st1 = await this.left.run(exec, stdin, stdout, stderr)
-      let st2 = await this.right.run(exec, stdin, stdout, stderr)
+      let st1 = await this.left.run(host, stdin, stdout, stderr)
+      let st2 = await this.right.run(host, stdin, stdout, stderr)
       console.log('Join ended:', st1, st2)
       return st1 + st2
     }
   }
   class Pipe extends Join {
-    async run(exec : Executor, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
+    async run(host : Host, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
       let rw = new ReadWriter()
-      let left = this.left.run(exec, stdin, rw, stderr)
-      let right = this.right.run(exec, rw, stdout, stderr)
+      let left = this.left.run(host, stdin, rw, stderr)
+      let right = this.right.run(host, rw, stdout, stderr)
       let status = await Promise.race([left, right])
       rw.close()
       return status
     }
   }
   class And extends Join {
-    async run(exec : Executor, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
-      let status = await this.left.run(exec, stdin, stdout, stderr)
+    async run(host : Host, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
+      let status = await this.left.run(host, stdin, stdout, stderr)
       if (status === 0) {
-        status = await this.right.run(exec, stdin, stdout, stderr)
+        status = await this.right.run(host, stdin, stdout, stderr)
       }
       return status
     }
   }
   class Or extends Join {
-    async run(exec : Executor, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
-      let status = await this.left.run(exec, stdin, stdout, stderr)
+    async run(host : Host, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
+      let status = await this.left.run(host, stdin, stdout, stderr)
       if (status !== 0) {
-        status = await this.right.run(exec, stdin, stdout, stderr)
+        status = await this.right.run(host, stdin, stdout, stderr)
       }
       return status
     }
@@ -593,9 +639,9 @@
   global.FileStream = File
   class Write extends Join {
     clear = true
-    async run(exec : Executor, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
+    async run(host : Host, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
       let fnrw = new ReadWriter()
-      let status = await this.right.run(exec, stdin, fnrw, stderr)
+      let status = await this.right.run(host, stdin, fnrw, stderr)
       let rw = new ReadWriter()
       let [s, err] = fnrw.readSync()
       if (err !== null) {
@@ -608,7 +654,7 @@
           return -2
         }
       }
-      status = await this.left.run(exec, stdin, file, stderr)
+      status = await this.left.run(host, stdin, file, stderr)
       err = file.close()
       
       return status !== 0 ? status : (err === null ? 0 : 1)
@@ -617,7 +663,35 @@
   class Append extends Write {
     clear = false
   }
+  class Read extends Join {
+    async run(host : Host, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
+      let fnrw = new ReadWriter()
+      let status = await this.right.run(host, stdin, fnrw, stderr)
+      let rw = new ReadWriter()
+      let [s, err] = fnrw.readSync()
+      if (err !== null) {
+        return -1
+      }
+      let file = this.findScript().getFile(s)
+      file.close()
+      status = await this.left.run(host, file, stdout, stderr)
+      
+      return status !== 0 ? status : (err === null ? 0 : 1)
+    }
+  }
+  class ReadStr extends Join {
+    async run(host : Host, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
+      let fnrw = new ReadWriter()
+      let status = await this.right.run(host, stdin, fnrw, stderr)
+      fnrw.close()
+      status = await this.left.run(host, fnrw, stdout, stderr)
+      
+      return status
+    }
+  }
   let joinTokens : {[kind : number]: typeof Join} = {
+    [TokenKind.lt]: Read,
+    [TokenKind.ltltlt]: ReadStr,
     [TokenKind.gt]: Write,
     [TokenKind.gtgt]: Append,
     [TokenKind.pipe]: Pipe,
@@ -625,6 +699,8 @@
     [TokenKind.ampamp]: And
   }
   let joinFile : {[kind : number]: boolean} = {
+    [TokenKind.ltltlt]: true,
+    [TokenKind.lt]: true,
     [TokenKind.gt]: true,
     [TokenKind.gtgt]: true
   }
@@ -636,6 +712,7 @@
       let command : Command
       let join : Join
       let parent : AST
+      let sub : Sub
       switch (t.kind) {
         case TokenKind.newline:
           parent = this.parent
@@ -669,10 +746,40 @@
           if (parent === null) {
             return [null, Error.unexpectedToken]
           }
+          if (parent instanceof Sub) {
+            return [parent.parent, null]
+          }
           (<Command>parent).joined = true
           return [parent, null]
         case TokenKind.whitespace:
           return [this, null]
+        case TokenKind.dol:
+          let v = new Variable(this)
+          this.body.push(v)
+          return [v, null]
+        case TokenKind.sub:
+          sub = new Sub(this)
+          this.body.push(sub)
+          command = new Command(sub)
+          sub.push(command)
+          return [command, null]
+        case TokenKind.backtick:
+          parent = this.parent
+          console.log('got backtick')
+          while (parent !== null && !(parent instanceof Sub)) {
+            console.log(parent)
+            parent = parent.parent
+          }
+          if (parent !== null) {
+            console.log('found parent', parent)
+            return [parent.parent, null]
+          }
+          
+          sub = new Sub(this)
+          this.body.push(sub)
+          command = new Command(sub)
+          sub.push(command)
+          return [command, null]
       }
       if (!this.joined && this.body.length === 0) {
         return [null, Error.unexpectedToken]
@@ -691,7 +798,7 @@
       }
       return [this, Error.unknownToken]
     }
-    async run(exec : Executor, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
+    async run(host : Host, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
       let rw = new ReadWriter()
       let status : number
       let first = true
@@ -701,12 +808,12 @@
         } else {
           first = false
         }
-        status = await ast.run(exec, stdin, rw, stderr)
+        status = await ast.run(host, stdin, rw, stderr)
       }
       let [cmd, err] = rw.readSync()
       if (cmd !== '' || err !== null) {
         console.log('Command resolved:', cmd, err ? Error[err] : '')
-        let promise = exec(cmd, stdin, stdout, stderr)
+        let promise = host.exec(cmd, stdin, stdout, stderr)
         promise.then((v) => console.log('finished in exec', v))
         promise.catch((v) => console.log('caught in exec', v))
         status = await promise
@@ -717,8 +824,7 @@
     }
   }
   class NotCommand extends Command {
-    async run(exec : Executor, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
-      let rw = new ReadWriter()
+    async run(host : Host, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
       let status : number
       let first = true
       for (let ast of this.body) {
@@ -727,7 +833,7 @@
         } else {
           first = false
         }
-        status = await ast.run(exec, stdin, stdout, stderr)
+        status = await ast.run(host, stdin, stdout, stderr)
       }
       return status
     }
@@ -753,10 +859,10 @@
       [command, err] = command.parse(t)
       return [command, err]
     }
-    async run(exec : Executor, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
+    async run(host : Host, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
       console.log('Script run')
       for (let ast of this.body) {
-        console.log('ran from script: ', await ast.run(exec, stdin, stdout, stderr))
+        console.log('ran from script: ', await ast.run(host, stdin, stdout, stderr))
       }
       return 0
     }
@@ -784,10 +890,48 @@
       }
       return Error.unknownError
     }
-    async run(exec : Executor, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
-      // console.log('Ident run', this.text)
+    async run(host : Host, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
       stdout.write(this.text)
       return 0
+    }
+  }
+  class Variable implements AST {
+    kind = NodeKind.ident
+    parent : AST
+    ident = ''
+    constructor(parent : AST) {
+      this.parent = parent
+    }
+    parse(t : Token) : [AST, Error] {
+      if (t.kind === TokenKind.identifier) {
+        this.ident += t.value
+        return [this, null]
+      }
+      return [this.parent, null]
+    }
+    pop() : [AST, Error] {
+      return [null, Error.unknownError]
+    }
+    push() : Error {
+      return Error.unknownError
+    }
+    async run(host : Host, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
+      stdout.write(host.env(this.ident))
+      return 0
+    }
+  }
+  class Sub extends NotCommand {
+    kind = NodeKind.ident
+    paren = true
+    async run(host : Host, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
+      let status : number
+      let rw = new ReadWriter()
+      for (let ast of this.body) {
+        status = await ast.run(host, stdin, rw, stderr)
+      }
+      let [str, err] = rw.readSync()
+      stdout.write(str[str.length - 1] === '\n' ? str.substring(0, str.length - 1) : str)
+      return status
     }
   }
   
@@ -836,7 +980,16 @@
     static async debug(input : string) {
       let [s, err] = await this.ParseString(input)
       console.log(s, Error[err])
-      s.run(async (command : string, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> => { console.log('executed:', command); return 0 }, null, null, null)
+      s.run({
+        exec: async (command : string, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> => {
+          console.log('executed:', command)
+          return 0
+        },
+        env: (name : string) : string => {
+          console.log('resolved var:', name)
+          return 'some_' + name + '_var'
+        }
+      }, null, null, null)
     }
   }
   global.Parser = Parser

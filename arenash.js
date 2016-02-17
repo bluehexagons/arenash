@@ -2129,22 +2129,33 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
             }
         }
         let saveFs = function () {
+            shell.exit();
             localStorage.arenash = JSON.stringify(serializeDir(files.get('/')));
         };
         global.saveFs = saveFs;
         let ok = ['true', '1', 'yes'];
+        let envDefaults = map({
+            'HISTFILE': '~/.history',
+            'HISTSIZE': '500'
+        });
         class Environment extends Map {
             get(key) {
-                if (this.has(key)) {
+                if (super.has(key)) {
                     return super.get(key);
+                }
+                if (envDefaults.has(key)) {
+                    return envDefaults.get(key);
                 }
                 return '';
             }
+            has(key) {
+                return super.has(key) || envDefaults.has(key);
+            }
             flag(key) {
-                if (!this.has(key)) {
-                    return false;
+                if (this.has(key)) {
+                    return ok.indexOf(this.get(key)) !== -1;
                 }
-                return ok.indexOf(this.get(key)) !== -1;
+                return false;
             }
         }
         let makeShell;
@@ -2318,6 +2329,21 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                                         env.delete(args[i]);
                                     }
                                 }
+                            }
+                        },
+                        'teststdin': {
+                            mode: 0b001,
+                            exec: function (args, stdin, stdout, stderr, wd, env) {
+                                return __awaiter(this, void 0, Promise, function* () {
+                                    while (true) {
+                                        let [s, err] = yield stdin.read();
+                                        console.log('teststdin', s, err);
+                                        if (err !== null) {
+                                            return 0;
+                                        }
+                                        stdout.write(s);
+                                    }
+                                });
                             }
                         },
                         'echo': {
@@ -2511,6 +2537,11 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                                         let typed = '';
                                         while (true) {
                                             let [e, err] = yield Promise.race([dbgStdin.read(), dbgStdin.readKey()]);
+                                            // let [e, err] = await dbgStdin.read()
+                                            console.log('blarf', e);
+                                            if (err !== null) {
+                                                return 0;
+                                            }
                                             let code = CODE_KEYBOARD;
                                             if (typeof e === 'string') {
                                                 code = CODE_STRING;
@@ -3033,9 +3064,11 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
             let that;
             let shellArgs = ['-'];
             let typed = '';
-            // let cursorPos = 0
             let clipboard = '';
             environment = environment || new Environment();
+            if (primary) {
+                global.environment = environment;
+            }
             environment.set('PATH', '/bin');
             environment.set('HOME', '/home');
             wd = wd || environment.get('HOME');
@@ -3075,8 +3108,21 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
             let execute;
             let runCommand;
             makeRun = (execArgs, interactive) => {
-                return (command, stdin, stdout, stderr) => {
-                    return runCommand(command, stdin, stdout, stderr, execArgs, interactive).then((v) => console.log('resolved from makerun', v));
+                return {
+                    exec: (command, stdin, stdout, stderr) => {
+                        return runCommand(command, stdin, stdout, stderr, execArgs, interactive).then((v) => console.log('resolved from makerun', v));
+                    },
+                    env: (name) => {
+                        console.log(execArgs, '"' + name + '"');
+                        if (name.length === 1 && name >= '0' && name <= '9') {
+                            console.log('getting from execArgs');
+                            return execArgs[name];
+                        }
+                        if (name === '-' && interactive) {
+                            return 'i';
+                        }
+                        return environment.get(name);
+                    }
                 };
             };
             execute = (script, stdin, stdout, stderr, execArgs, interactive) => __awaiter(this, void 0, Promise, function* () {
@@ -3091,115 +3137,36 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                 val.then((v) => console.log('resolved from s.run', v));
                 return yield val;
             });
+            let exit = () => {
+                if (interactive) {
+                    if (environment.has('HISTFILE')) {
+                        let path = resolvePath(environment.get('HISTFILE'), wd, environment);
+                        let histfile = getObj(path);
+                        let histText = environment.has('HISTSIZE') ? history.slice(-parseInt(environment.get('HISTSIZE'), 10)).filter((s) => s.length > 0).join('\n') : history.filter((s) => s.length > 0).join('\n');
+                        if (histfile === null) {
+                            let parent = getDirOf(path);
+                            let file = {
+                                mode: 0b110,
+                                data: histText
+                            };
+                            parent.contents.set(getFilename(path), file);
+                        }
+                        else {
+                            histfile.data = histText;
+                        }
+                    }
+                }
+                if (dbgStack.length > 1) {
+                    popProg();
+                    looping = false;
+                }
+                else {
+                    dbgActive = false;
+                }
+            };
             runCommand = (line, stdin, stdout, stderr, execArgs, interactive) => __awaiter(this, void 0, Promise, function* () {
                 if (line === '') {
                     return 0;
-                }
-                // parse substitutions
-                if (line.indexOf('`') !== -1 || line.indexOf('$') !== -1) {
-                    let parsed = '';
-                    let inCommand = false;
-                    let inVar = false;
-                    let inSub = 0;
-                    let command = '';
-                    let varSoFar = '';
-                    let sub = '';
-                    for (let j = 0; j < line.length; j++) {
-                        if (line[j] === '\\' && j < line.length - 1) {
-                            j = j + 1;
-                            if (inCommand) {
-                                command = command + line[j];
-                            }
-                            else {
-                                parsed = parsed + line[j];
-                            }
-                            continue;
-                        }
-                        if (line[j] === '$') {
-                            if (j < line.length - 2 && line[j + 1] === '(') {
-                                if (inSub > 0) {
-                                    sub = sub + '$(';
-                                }
-                                inSub++;
-                                j = j + 1;
-                                continue;
-                            }
-                            else if (j < line.length - 1) {
-                                if (!isNaN(line[j + 1])) {
-                                    let n = line[j + 1];
-                                    if (parseInt(n, 10) < execArgs.length) {
-                                        parsed = parsed + execArgs[n];
-                                    }
-                                    j = j + 1;
-                                }
-                                else {
-                                    inVar = true;
-                                }
-                                continue;
-                            }
-                        }
-                        if (line[j] === ')' && inSub > 0) {
-                            inSub--;
-                            if (inSub === 0) {
-                                let rw = new ReadWriter();
-                                yield execute(sub, stdin, rw, stderr, shellArgs, false);
-                                let [subcom, err] = rw.readSync();
-                                if (subcom.length > 0) {
-                                    parsed = parsed + (subcom[subcom.length - 1] === '\n' ? subcom.substring(0, subcom.length - 1) : subcom);
-                                }
-                                continue;
-                            }
-                        }
-                        if (line[j] === '`') {
-                            if (inCommand) {
-                                inCommand = false;
-                                let rw = new ReadWriter();
-                                yield execute(command, stdin, rw, stderr, shellArgs, false);
-                                let [subcom, err] = rw.readSync();
-                                if (subcom.length > 0) {
-                                    parsed = parsed + (subcom[subcom.length - 1] === '\n' ? subcom.substring(0, subcom.length - 1) : subcom);
-                                }
-                            }
-                            else {
-                                inCommand = true;
-                            }
-                            continue;
-                        }
-                        if (inVar) {
-                            if (varChars.test(line[j])) {
-                                varSoFar = varSoFar + line[j];
-                                continue;
-                            }
-                            else {
-                                inVar = false;
-                                if (environment.has(varSoFar)) {
-                                    parsed = parsed + environment.get(varSoFar);
-                                }
-                            }
-                        }
-                        if (inCommand) {
-                            command = command + line[j];
-                            continue;
-                        }
-                        if (inSub > 0) {
-                            sub = sub + line[j];
-                            continue;
-                        }
-                        parsed = parsed + line[j];
-                    }
-                    if (inVar) {
-                        let asInt = parseInt(varSoFar, 10);
-                        if (!isNaN(asInt) && asInt.toString() === varSoFar) {
-                            parsed = asInt < execArgs.length ? parsed + execArgs[asInt] : parsed;
-                        }
-                        else {
-                            parsed = parsed + (environment.has(varSoFar) ? environment.get(varSoFar) : '');
-                        }
-                    }
-                    if (inCommand || inSub > 0) {
-                        dbg('TODO: take more lines of input');
-                    }
-                    line = parsed;
                 }
                 // parse line
                 // TODO: output redirection, complex scripting
@@ -3235,10 +3202,10 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                         }
                         return 0;
                     }
-                    // builtin
                     if (aliases.has(args[0])) {
                         Array.prototype.splice.apply(args, [0, 1].concat(aliases.get(args[0])));
                     }
+                    // builtin
                     if (args[0] === 'cd' || args[0] === 'pushd') {
                         if (args.length === 1) {
                             wd = resolvePath('~', wd, environment);
@@ -3285,13 +3252,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                         return 0;
                     }
                     else if (args[0] === 'exit') {
-                        if (dbgStack.length > 1) {
-                            popProg();
-                            looping = false;
-                        }
-                        else {
-                            dbgActive = false;
-                        }
+                        exit();
                         return 0;
                     }
                     else if (args[0] === 'function') {
@@ -3322,6 +3283,12 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                             }
                             aliases.set(args[arg].substring(0, i), getArgs(args[arg].substring(i + 1)));
                             continue;
+                        }
+                        return 0;
+                    }
+                    else if (args[0] === 'history') {
+                        for (let i = 0; i < history.length; i++) {
+                            stdout.write('    '.substring(Math.log10(i)) + i + '  ' + history[i] + '\n');
                         }
                         return 0;
                     }
@@ -3524,7 +3491,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                         arg = arg + qt[quoted];
                     }
                     let fn = arg;
-                    let absolute = arg[0] === '/';
+                    let absolute = arg.length > 0 && arg[0] === '/';
                     let matches = [];
                     let wasDir = false;
                     let dirn = wd;
@@ -3679,13 +3646,21 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                     }
                 }
             }
+            if (environment.has('HISTFILE')) {
+                let path = resolvePath(environment.get('HISTFILE'), wd, environment);
+                let histfile = getObj(path);
+                if (histfile !== null) {
+                    history = histfile.data.split('\n');
+                }
+            }
             that = {
                 execute: execute,
                 stdin: stdin,
                 stdout: stdout,
                 stderr: stderr,
                 prompt: '$ ',
-                showPrompt: true
+                showPrompt: true,
+                exit: exit
             };
             if (primary) {
                 setPrimary(that);
