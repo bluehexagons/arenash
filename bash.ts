@@ -847,7 +847,7 @@
         if (ast.kind === NodeKind.ident) {
           arg += s
         } else {
-          let split = s.split(/[\n \t\v]/g)
+          let split = s.split(/[\n \t\v]+/g)
           arg += split[0]
           for (let i = 1; i < split.length; i++) {
             args.push(arg)

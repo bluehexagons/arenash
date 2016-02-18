@@ -812,7 +812,7 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
                         arg += s;
                     }
                     else {
-                        let split = s.split(/[\n \t\v]/g);
+                        let split = s.split(/[\n \t\v]+/g);
                         arg += split[0];
                         for (let i = 1; i < split.length; i++) {
                             args.push(arg);
