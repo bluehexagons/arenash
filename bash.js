@@ -184,7 +184,8 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
             s === '_',
         digit: (s) => s >= '0' && s <= '9',
         letter: (s) => (s >= 'a' && s <= 'z') || (s >= 'A' && s <= 'Z'),
-        whitespace: (s) => (s === ' ' || s === '\t' || s === '\v')
+        whitespace: (s) => (s === ' ' || s === '\t' || s === '\v'),
+        notQuot: (s) => s !== '\''
     };
     global.Scanner = Scanner;
     var TokenKind;
@@ -255,6 +256,8 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
         ';': TokenKind.semicolon,
         '\n': TokenKind.newline,
         '\\': TokenKind.backslash,
+        '\'': TokenKind.quot,
+        '"': TokenKind.dblquot,
         '`': TokenKind.backtick
     };
     let notOperator = (s) => !operators.hasOwnProperty(s);
@@ -263,6 +266,7 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
     }
     class Lexer {
         constructor(s) {
+            this.scanOverride = null;
             this.scanner = s;
         }
         debug() {
@@ -366,6 +370,7 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
                     else {
                         tok = TokenKind.identifier;
                     }
+                    console.log('got "' + c + '"');
                 }
                 val[0] = {
                     kind: tok,
@@ -376,6 +381,22 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
         }
         next() {
             return __awaiter(this, void 0, Promise, function* () {
+                if (this.scanOverride !== null) {
+                    let [s, err] = yield this.scanner.scan(this.scanOverride);
+                    this.scanOverride = null;
+                    if (err !== null) {
+                        return [null, err];
+                    }
+                    let ch;
+                    [ch, err] = yield this.scanner.read();
+                    return [
+                        {
+                            kind: TokenKind.identifier,
+                            value: s
+                        },
+                        err
+                    ];
+                }
                 let val = '';
                 let kind = null;
                 let token = null;
@@ -414,7 +435,7 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
                             }
                             break;
                         }
-                        if (c === '\\' || Scanner.test.whitespace(c)) {
+                        if (Scanner.test.whitespace(c)) {
                             continue;
                         }
                     }
@@ -436,6 +457,8 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
         NodeKind[NodeKind["sequence"] = 1] = "sequence";
         NodeKind[NodeKind["join"] = 2] = "join";
         NodeKind[NodeKind["ident"] = 4] = "ident";
+        NodeKind[NodeKind["split"] = 8] = "split";
+        NodeKind[NodeKind["whitespace"] = 16] = "whitespace";
     })(NodeKind || (NodeKind = {}));
     class Sequence {
         constructor(parent) {
@@ -443,7 +466,7 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
             this.body = [];
             this.parent = parent;
         }
-        parse(t) {
+        parse(t, lex) {
             return [this, null];
         }
         last() {
@@ -486,7 +509,7 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
             }
             return parent;
         }
-        parse(t) {
+        parse(t, lex) {
             console.log('Join shouldn\'t be parsing');
             return [this, null];
         }
@@ -663,7 +686,7 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
             this.joined = false;
             this.paren = false;
         }
-        parse(t) {
+        parse(t, lex) {
             let command;
             let join;
             let parent;
@@ -707,6 +730,9 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
                     parent.joined = true;
                     return [parent, null];
                 case TokenKind.whitespace:
+                    if (this.body.length > 0 && (this.last()[0].kind & (NodeKind.ident | NodeKind.split)) !== 0) {
+                        this.body.push(new Whitespace(this, t.value));
+                    }
                     return [this, null];
                 case TokenKind.dol:
                     let v = new Variable(this);
@@ -720,13 +746,11 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
                     return [command, null];
                 case TokenKind.backtick:
                     parent = this.parent;
-                    console.log('got backtick');
                     while (parent !== null && !(parent instanceof Sub)) {
                         console.log(parent);
                         parent = parent.parent;
                     }
                     if (parent !== null) {
-                        console.log('found parent', parent);
                         return [parent.parent, null];
                     }
                     sub = new Sub(this);
@@ -734,6 +758,15 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
                     command = new Command(sub);
                     sub.push(command);
                     return [command, null];
+                case TokenKind.quot:
+                    let q = new Quote(this);
+                    this.push(q);
+                    lex.scanOverride = Scanner.test.notQuot;
+                    return [q, null];
+                case TokenKind.dblquot:
+                    let dq = new DblQuote(this);
+                    this.push(dq);
+                    return [dq, null];
             }
             if (!this.joined && this.body.length === 0) {
                 return [null, Error.unexpectedToken];
@@ -753,26 +786,51 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
         run(host, stdin, stdout, stderr) {
             return __awaiter(this, void 0, Promise, function* () {
                 let rw = new ReadWriter();
-                let status;
+                let oargs = [];
+                let status = 0;
                 let first = true;
+                let err;
+                let args = [];
+                let arg = '';
+                let last = NodeKind.whitespace;
                 for (let ast of this.body) {
-                    if (!first) {
-                        rw.write(' ');
-                    }
-                    else {
-                        first = false;
+                    if (ast.kind === NodeKind.whitespace) {
+                        if (last !== NodeKind.whitespace) {
+                            args.push(arg);
+                            arg = '';
+                        }
+                        last = ast.kind;
+                        continue;
                     }
                     status = yield ast.run(host, stdin, rw, stderr);
+                    let s;
+                    [s, err] = rw.readSync();
+                    if (err !== null) {
+                        console.log('weird error reading from buffer');
+                    }
+                    if (ast.kind === NodeKind.ident) {
+                        arg += s;
+                    }
+                    else {
+                        let split = s.split(/[\n \t\v]/g);
+                        arg += split[0];
+                        for (let i = 1; i < split.length; i++) {
+                            args.push(arg);
+                            arg = split[i];
+                        }
+                    }
+                    last = ast.kind;
                 }
-                let [cmd, err] = rw.readSync();
-                if (cmd !== '' || err !== null) {
-                    console.log('Command resolved:', cmd, err ? Error[err] : '');
-                    let promise = host.exec(cmd, stdin, stdout, stderr);
+                if (last !== NodeKind.whitespace) {
+                    args.push(arg);
+                }
+                if (args.length > 0) {
+                    console.log('Command resolved:', args, err ? Error[err] : '');
+                    let promise = host.exec(args, stdin, stdout, stderr);
                     promise.then((v) => console.log('finished in exec', v));
                     promise.catch((v) => console.log('caught in exec', v));
                     status = yield promise;
                     console.log('done awaiting in bashast', promise, status);
-                    return status;
                 }
                 return status;
             });
@@ -807,14 +865,14 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
             super(null);
             this.getFile = (filename) => { return new File(filename); };
         }
-        parse(t) {
+        parse(t, lex) {
             if (t.kind === TokenKind.whitespace) {
                 return [this, null];
             }
             let command = new Command(this);
             this.body.push(command);
             let err;
-            [command, err] = command.parse(t);
+            [command, err] = command.parse(t, lex);
             return [command, err];
         }
         run(host, stdin, stdout, stderr) {
@@ -834,7 +892,7 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
             this.parent = parent;
             this.text = text;
         }
-        parse(t) {
+        parse(t, lex) {
             return [this, Error.unknownError];
         }
         pop() {
@@ -854,18 +912,88 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
             });
         }
     }
+    class Whitespace extends Ident {
+        constructor(parent, text) {
+            super(parent, text);
+            this.kind = NodeKind.whitespace;
+        }
+    }
+    class Quote extends Ident {
+        constructor(parent) {
+            super(parent, '');
+            this.kind = NodeKind.ident;
+            this.joined = false;
+        }
+        parse(t, lex) {
+            this.text = t.value;
+            return [this.parent, null];
+        }
+    }
+    class DblQuote extends Sequence {
+        constructor(...args) {
+            super(...args);
+            this.kind = NodeKind.ident;
+            this.joined = false;
+        }
+        parse(t, lex) {
+            let sub;
+            let command;
+            switch (t.kind) {
+                case TokenKind.dblquot:
+                    return [this.parent, null];
+                case TokenKind.dol:
+                    let v = new Variable(this);
+                    this.body.push(v);
+                    return [v, null];
+                case TokenKind.sub:
+                    sub = new Sub(this);
+                    sub.kind = NodeKind.ident;
+                    this.body.push(sub);
+                    command = new Command(sub);
+                    sub.push(command);
+                    return [command, null];
+                case TokenKind.backtick:
+                    let parent = this.parent;
+                    while (parent !== null && !(parent instanceof Sub)) {
+                        console.log(parent);
+                        parent = parent.parent;
+                    }
+                    if (parent !== null) {
+                        return [parent.parent, null];
+                    }
+                    sub = new Sub(this);
+                    sub.kind = NodeKind.ident;
+                    this.body.push(sub);
+                    command = new Command(sub);
+                    sub.push(command);
+                    return [command, null];
+                default:
+                    this.push(new Ident(this, t.value));
+                    return [this, null];
+            }
+        }
+        run(host, stdin, stdout, stderr) {
+            return __awaiter(this, void 0, Promise, function* () {
+                let status;
+                for (let ast of this.body) {
+                    status = yield ast.run(host, stdin, stdout, stderr);
+                }
+                return status;
+            });
+        }
+    }
     class Variable {
         constructor(parent) {
-            this.kind = NodeKind.ident;
+            this.kind = NodeKind.split;
             this.ident = '';
             this.parent = parent;
         }
-        parse(t) {
+        parse(t, lex) {
             if (t.kind === TokenKind.identifier) {
                 this.ident += t.value;
                 return [this, null];
             }
-            return [this.parent, null];
+            return this.parent.parse(t, lex);
         }
         pop() {
             return [null, Error.unknownError];
@@ -883,7 +1011,7 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
     class Sub extends NotCommand {
         constructor(...args) {
             super(...args);
-            this.kind = NodeKind.ident;
+            this.kind = NodeKind.split;
             this.paren = true;
         }
         run(host, stdin, stdout, stderr) {
@@ -915,12 +1043,12 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
                     if (err !== null) {
                         break;
                     }
-                    [ctx, err] = yield ctx.parse(tok);
+                    [ctx, err] = yield ctx.parse(tok, this.lexer);
                 }
                 return [script, err];
             });
         }
-        static Parse(input) {
+        static Parse(input, lex) {
             return __awaiter(this, void 0, Promise, function* () {
                 let s = new Scanner(input);
                 let l = new Lexer(s);
@@ -944,8 +1072,9 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
                 let [s, err] = yield this.ParseString(input);
                 console.log(s, Error[err]);
                 s.run({
-                    exec: (command, stdin, stdout, stderr) => __awaiter(this, void 0, Promise, function* () {
-                        console.log('executed:', command);
+                    exec: (args, stdin, stdout, stderr) => __awaiter(this, void 0, Promise, function* () {
+                        console.log('executed:', args);
+                        stdout && stdout.write('<result of ' + args.join(';') + '>');
                         return 0;
                     }),
                     env: (name) => {

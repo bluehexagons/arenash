@@ -153,7 +153,8 @@
         s === '_',
       digit: (s: string) => s >= '0' && s <= '9',
       letter: (s: string) => (s >= 'a' && s <= 'z') || (s >= 'A' && s <= 'Z'),
-      whitespace: (s: string) => (s === ' ' || s === '\t' || s === '\v')
+      whitespace: (s: string) => (s === ' ' || s === '\t' || s === '\v'),
+      notQuot: (s: string) => s !== '\''
     }
     async scan(test : (s : string) => boolean) : Promise<[string, Error]> {
       let s : string = ''
@@ -275,8 +276,8 @@
     ';': TokenKind.semicolon,
     '\n': TokenKind.newline,
     '\\': TokenKind.backslash,
-    // '\'': TokenKind.quot,
-    // '"': TokenKind.dblquot,
+    '\'': TokenKind.quot,
+    '"': TokenKind.dblquot,
     '`': TokenKind.backtick
   }
   let notOperator = (s : string) => !operators.hasOwnProperty(s)
@@ -288,6 +289,7 @@
 
   class Lexer {
     scanner : Scanner
+    scanOverride : (s : string) => boolean = null
     constructor(s : Scanner) {
       this.scanner = s
     }
@@ -403,6 +405,7 @@
         } else {
           tok = TokenKind.identifier
         }
+        console.log('got "' + c + '"')
       }
       val[0] = {
         kind: tok,
@@ -412,6 +415,22 @@
       return val
     }
     async next() : Promise<[Token, Error]> {
+      if (this.scanOverride !== null) {
+        let [s, err] = await this.scanner.scan(this.scanOverride)
+        this.scanOverride = null
+        if (err !== null) {
+          return <[Token, Error]>[null, err]
+        }
+        let ch : string
+        [ch, err] = await this.scanner.read()
+        return <[Token, Error]>[
+          {
+            kind: TokenKind.identifier,
+            value: s
+          },
+          err
+        ]
+      }
       let val = ''
       let kind : TokenKind = null
       let token : Token = null
@@ -452,9 +471,13 @@
             break
           }
 
-          if (c === '\\' || Scanner.test.whitespace(c)) {
+          if (Scanner.test.whitespace(c)) {
             continue
           }
+          
+          /*if (c === '\\') {
+            let 
+          }*/
         }
         break
       }
@@ -472,16 +495,18 @@
   enum NodeKind {
     sequence = 1,
     join = 1 << 1,
-    ident = 1 << 2
+    ident = 1 << 2,
+    split = 1 << 3,
+    whitespace = 1 << 4
   }
   interface Host {
-    exec : (command : string, stdin : Reader, stdout : Writer, stderr : Writer) => Promise<number>
+    exec : (args : string[], stdin : Reader, stdout : Writer, stderr : Writer) => Promise<number>
     env : (name : string) => string
   }
   interface AST {
     kind : NodeKind
     parent : AST
-    parse(t : Token) : [AST, Error]
+    parse(t : Token, lex : Lexer) : [AST, Error]
     pop() : [AST, Error]
     push(ast : AST) : Error
     run(host : Host, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number>
@@ -493,7 +518,7 @@
     constructor(parent : AST) {
       this.parent = parent
     }
-    parse(t : Token) : [AST, Error] {
+    parse(t : Token, lex : Lexer) : [AST, Error] {
       return [this, null]
     }
     last() : [AST, Error] {
@@ -537,7 +562,7 @@
       this.left = left
       this.right = right
     }
-    parse(t : Token) : [AST, Error] {
+    parse(t : Token, lex : Lexer) : [AST, Error] {
       console.log('Join shouldn\'t be parsing')
       return [this, null]
     }
@@ -600,23 +625,11 @@
       super()
       this.filename = filename
       this.changed = changed
-      // this.init()
       if (content) {
         this.content = content
         super.write(content)
       }
     }
-    /* async init() {
-      while (true) {
-        let [s, err] = await this.read()
-        this.content += s
-        this.changed && this.changed(this.content)
-        if (err !== null) {
-          console.log(this.filename, 'written', this.content)
-          return
-        }
-      }
-    } */
     write(s : string) : Error {
       let err = super.write(s)
       if (err !== null) {
@@ -708,7 +721,7 @@
   class Command extends Sequence {
     joined : boolean = false
     paren : boolean = false
-    parse(t : Token) : [AST, Error] {
+    parse(t : Token, lex : Lexer) : [AST, Error] {
       let command : Command
       let join : Join
       let parent : AST
@@ -752,6 +765,9 @@
           (<Command>parent).joined = true
           return [parent, null]
         case TokenKind.whitespace:
+          if (this.body.length > 0 && (this.last()[0].kind & (NodeKind.ident | NodeKind.split)) !== 0) {
+            this.body.push(new Whitespace(this, t.value))
+          }
           return [this, null]
         case TokenKind.dol:
           let v = new Variable(this)
@@ -765,13 +781,11 @@
           return [command, null]
         case TokenKind.backtick:
           parent = this.parent
-          console.log('got backtick')
           while (parent !== null && !(parent instanceof Sub)) {
             console.log(parent)
             parent = parent.parent
           }
           if (parent !== null) {
-            console.log('found parent', parent)
             return [parent.parent, null]
           }
           
@@ -780,45 +794,78 @@
           command = new Command(sub)
           sub.push(command)
           return [command, null]
+        case TokenKind.quot:
+          let q = new Quote(this)
+          this.push(q)
+          lex.scanOverride = Scanner.test.notQuot
+          return [q, null]
+        case TokenKind.dblquot:
+          let dq = new DblQuote(this)
+          this.push(dq)
+          return [dq, null]
       }
       if (!this.joined && this.body.length === 0) {
         return [null, Error.unexpectedToken]
       }
       if (joinTokens.hasOwnProperty(t.kind)) {
         let [_, err] = this.parent.pop()
-        // console.log('popped', _ === this, this.parent)
         if (err !== null) {
           return [null, err]
         }
         command = (joinFile.hasOwnProperty(t.kind) ? new NotCommand(this) : new Command(this))
         join = new joinTokens[t.kind](this.parent, this, command)
         this.parent.push(join)
-        // console.log('pushed', join)
         return [command, null]
       }
       return [this, Error.unknownToken]
     }
     async run(host : Host, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
       let rw = new ReadWriter()
-      let status : number
+      let oargs : {value : string, quoted : boolean}[] = []
+      let status : number = 0
       let first = true
+      let err : Error
+      let args : string[] = []
+      let arg = ''
+      let last = NodeKind.whitespace
       for (let ast of this.body) {
-        if (!first) {
-          rw.write(' ')
-        } else {
-          first = false
+        if (ast.kind === NodeKind.whitespace) {
+          if (last !== NodeKind.whitespace) {
+            args.push(arg)
+            arg = ''
+          }
+          last = ast.kind
+          continue
         }
         status = await ast.run(host, stdin, rw, stderr)
+        let s : string
+        [s, err] = rw.readSync()
+        if (err !== null) {
+          console.log('weird error reading from buffer')
+        }
+
+        if (ast.kind === NodeKind.ident) {
+          arg += s
+        } else {
+          let split = s.split(/[\n \t\v]/g)
+          arg += split[0]
+          for (let i = 1; i < split.length; i++) {
+            args.push(arg)
+            arg = split[i]
+          }
+        }
+        last = ast.kind
       }
-      let [cmd, err] = rw.readSync()
-      if (cmd !== '' || err !== null) {
-        console.log('Command resolved:', cmd, err ? Error[err] : '')
-        let promise = host.exec(cmd, stdin, stdout, stderr)
+      if (last !== NodeKind.whitespace) {
+        args.push(arg)
+      }
+      if (args.length > 0) {
+        console.log('Command resolved:', args, err ? Error[err] : '')
+        let promise = host.exec(args, stdin, stdout, stderr)
         promise.then((v) => console.log('finished in exec', v))
         promise.catch((v) => console.log('caught in exec', v))
         status = await promise
         console.log('done awaiting in bashast', promise, status)
-        return status
       }
       return status
     }
@@ -849,14 +896,14 @@
     constructor() {
       super(null)
     }
-    parse(t : Token) : [AST, Error] {
+    parse(t : Token, lex : Lexer) : [AST, Error] {
       if (t.kind === TokenKind.whitespace) {
         return [this, null]
       }
       let command : AST = new Command(this)
       this.body.push(command)
       let err : Error
-      [command, err] = command.parse(t)
+      [command, err] = command.parse(t, lex)
       return [command, err]
     }
     async run(host : Host, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
@@ -877,7 +924,7 @@
       this.text = text
     }
     // these methods should probably never be called on an Ident.. I think?
-    parse(t : Token) : [AST, Error] {
+    parse(t : Token, lex : Lexer) : [AST, Error] {
       return [this, Error.unknownError]
     }
     pop() : [AST, Error] {
@@ -895,19 +942,85 @@
       return 0
     }
   }
-  class Variable implements AST {
+  class Whitespace extends Ident {
+    kind = NodeKind.whitespace
+    constructor(parent : AST, text : string) {
+      super(parent, text)
+    }
+  }
+  class Quote extends Ident {
     kind = NodeKind.ident
+    joined = false
+    constructor(parent : AST) {
+      super(parent, '')
+    }
+    parse(t : Token, lex : Lexer) : [AST, Error] {
+      this.text = t.value
+      return [this.parent, null]
+    }
+  }
+  class DblQuote extends Sequence {
+    kind = NodeKind.ident
+    joined = false
+    parse(t : Token, lex : Lexer) : [AST, Error] {
+      let sub : Sub
+      let command : Command
+      switch (t.kind) {
+        case TokenKind.dblquot:
+          return [this.parent, null]
+        case TokenKind.dol:
+          let v = new Variable(this)
+          this.body.push(v)
+          return [v, null]
+        case TokenKind.sub:
+          sub = new Sub(this)
+          sub.kind = NodeKind.ident
+          this.body.push(sub)
+          command = new Command(sub)
+          sub.push(command)
+          return [command, null]
+        case TokenKind.backtick:
+          let parent = this.parent
+          while (parent !== null && !(parent instanceof Sub)) {
+            console.log(parent)
+            parent = parent.parent
+          }
+          if (parent !== null) {
+            return [parent.parent, null]
+          }
+          
+          sub = new Sub(this)
+          sub.kind = NodeKind.ident
+          this.body.push(sub)
+          command = new Command(sub)
+          sub.push(command)
+          return [command, null]
+        default:
+          this.push(new Ident(this, t.value))
+          return [this, null]
+      }
+    }
+    async run(host : Host, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
+      let status : number
+      for (let ast of this.body) {
+        status = await ast.run(host, stdin, stdout, stderr)
+      }
+      return status
+    }
+  }
+  class Variable implements AST {
+    kind = NodeKind.split
     parent : AST
     ident = ''
     constructor(parent : AST) {
       this.parent = parent
     }
-    parse(t : Token) : [AST, Error] {
+    parse(t : Token, lex : Lexer) : [AST, Error] {
       if (t.kind === TokenKind.identifier) {
         this.ident += t.value
         return [this, null]
       }
-      return [this.parent, null]
+      return this.parent.parse(t, lex)
     }
     pop() : [AST, Error] {
       return [null, Error.unknownError]
@@ -921,7 +1034,7 @@
     }
   }
   class Sub extends NotCommand {
-    kind = NodeKind.ident
+    kind = NodeKind.split
     paren = true
     async run(host : Host, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
       let status : number
@@ -952,7 +1065,7 @@
         if (err !== null) {
           break
         }
-        [ctx, err] = await ctx.parse(tok)
+        [ctx, err] = await ctx.parse(tok, this.lexer)
       }
       /*if (ctx && ctx !== script && ctx.parent.parent !== script && ctx.parent !== script && (err === null || err === Error.eof || err === Error.closed)) {
         console.log(ctx, 'wrong eof')
@@ -960,7 +1073,7 @@
       }*/
       return <[Script, Error]>[script, err]
     }
-    static async Parse(input : Reader) : Promise<[Script, Error]> {
+    static async Parse(input : Reader, lex : Lexer) : Promise<[Script, Error]> {
       let s = new Scanner(input)
       let l = new Lexer(s)
       let p = new Parser(l)
@@ -981,8 +1094,9 @@
       let [s, err] = await this.ParseString(input)
       console.log(s, Error[err])
       s.run({
-        exec: async (command : string, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> => {
-          console.log('executed:', command)
+        exec: async (args : string[], stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> => {
+          console.log('executed:', args)
+          stdout && stdout.write('<result of ' + args.join(';') + '>')
           return 0
         },
         env: (name : string) : string => {

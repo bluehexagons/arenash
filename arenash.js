@@ -3109,8 +3109,8 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
             let runCommand;
             makeRun = (execArgs, interactive) => {
                 return {
-                    exec: (command, stdin, stdout, stderr) => {
-                        return runCommand(command, stdin, stdout, stderr, execArgs, interactive).then((v) => console.log('resolved from makerun', v));
+                    exec: (args, stdin, stdout, stderr) => {
+                        return runCommand(args, stdin, stdout, stderr, execArgs, interactive).then((v) => console.log('resolved from makerun', v));
                     },
                     env: (name) => {
                         console.log(execArgs, '"' + name + '"');
@@ -3164,33 +3164,148 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                     dbgActive = false;
                 }
             };
-            runCommand = (line, stdin, stdout, stderr, execArgs, interactive) => __awaiter(this, void 0, Promise, function* () {
-                if (line === '') {
+            runCommand = (args, stdin, stdout, stderr, execArgs, interactive) => __awaiter(this, void 0, Promise, function* () {
+                if (args.length === 0 || args[0][0] === '#') {
                     return 0;
                 }
-                // parse line
-                // TODO: output redirection, complex scripting
-                let args = getArgs(line);
-                if (args.length > 0) {
-                    if (args[0][0] === '#') {
+                if (args[0].indexOf('/') !== -1) {
+                    // path
+                    let resolved = resolvePath(args[0], wd, environment);
+                    if (files.has(resolved)) {
+                        // directory
+                        stderr.write('-: ' + args[0] + ': Is a directory\n');
+                        return 1;
+                    }
+                    let file = getFile(resolved);
+                    if (file !== null) {
+                        // if ((file.mode & 0b001) !== 0) {
+                        if (file.hasOwnProperty('exec')) {
+                            let status = file.exec(args, stdin, stdout, stderr, wd, environment);
+                            console.log('arghhhhhh 1');
+                            if (status instanceof Promise) {
+                                return yield status;
+                            }
+                            console.log('did not await');
+                            return status;
+                        }
+                        else {
+                            // TODO: make new shell here instead of reusing?
+                            return yield execute(file.data, stdin, stdout, stderr, args, false);
+                        }
+                    }
+                    return 0;
+                }
+                if (aliases.has(args[0])) {
+                    Array.prototype.splice.apply(args, [0, 1].concat(aliases.get(args[0])));
+                }
+                // builtin
+                if (args[0] === 'cd' || args[0] === 'pushd') {
+                    if (args.length === 1) {
+                        wd = resolvePath('~', wd, environment);
                         return 0;
                     }
-                    if (args[0].indexOf('/') !== -1) {
-                        // path
-                        let resolved = resolvePath(args[0], wd, environment);
-                        if (files.has(resolved)) {
-                            // directory
-                            stderr.write('-: ' + args[0] + ': Is a directory\n');
-                            return 1;
+                    if (args[1] === '-') {
+                        args[1] = lastdir;
+                        stdout.write(lastdir + '\n');
+                    }
+                    let path = resolvePath(args[1], wd, environment);
+                    if (getFile(path) !== null) {
+                        stderr.write('-: cd: ' + args[1] + ': Not a directory\n');
+                        return 1;
+                    }
+                    if (!files.has(path)) {
+                        stderr.write('-: cd: ' + args[1] + ': No such file or directory\n');
+                        return 2;
+                    }
+                    if (args[0] === 'pushd') {
+                        dirstack.unshift(wd);
+                        stdout.write(path + ' ' + dirstack.join(' ') + '\n');
+                    }
+                    lastdir = wd;
+                    wd = path;
+                    return 0;
+                }
+                else if (args[0] === 'popd') {
+                    let path = dirstack.shift();
+                    if (getFile(path) !== null) {
+                        stderr.write('-: cd: ' + args[1] + ': Not a directory\n');
+                        return 1;
+                    }
+                    if (!files.has(path)) {
+                        stderr.write('-: cd: ' + args[1] + ': No such file or directory\n');
+                        return 2;
+                    }
+                    lastdir = wd;
+                    wd = path;
+                    stdout.write(wd + ' ' + dirstack.join(' ') + '\n');
+                    return 0;
+                }
+                else if (args[0] === 'dirs') {
+                    stdout.write(wd + ' ' + dirstack.join(' ') + '\n');
+                    return 0;
+                }
+                else if (args[0] === 'exit') {
+                    exit();
+                    return 0;
+                }
+                else if (args[0] === 'function') {
+                    let parts = /function ([^\{]+) \{([^\}]*)\}/.exec(args.join(' '));
+                    if (parts === null) {
+                        stderr.write('function: syntax error\n');
+                        return 1;
+                    }
+                    functions.set(parts[1], parts[2]);
+                    return 0;
+                }
+                else if (args[0] === 'alias') {
+                    if (args.length === 1) {
+                        for (let key of aliases.keys()) {
+                            stdout.write('alias ' + key + '=\'' + aliases.get(key).join(' ') + '\'\n');
                         }
-                        let file = getFile(resolved);
-                        if (file !== null) {
-                            // if ((file.mode & 0b001) !== 0) {
+                        return 0;
+                    }
+                    for (let arg = 1; arg < args.length; arg++) {
+                        let i = args[arg].indexOf('=');
+                        if (i === -1) {
+                            if (!aliases.has(args[arg])) {
+                                stderr.write('-: alias: ' + args[arg] + ': not found\n');
+                                continue;
+                            }
+                            stdout.write('alias ' + args[arg] + '=\'' + aliases.get(args[arg]).join(' ') + '\'\n');
+                            continue;
+                        }
+                        aliases.set(args[arg].substring(0, i), getArgs(args[arg].substring(i + 1)));
+                        continue;
+                    }
+                    return 0;
+                }
+                else if (args[0] === 'history') {
+                    for (let i = 0; i < history.length; i++) {
+                        stdout.write('    '.substring(Math.log10(i)) + i + '  ' + history[i] + '\n');
+                    }
+                    return 0;
+                }
+                if (functions.has(args[0])) {
+                    let status = execute(functions.get(args[0]), stdin, stdout, stderr, args, false);
+                    if (status instanceof Promise) {
+                        return yield status;
+                    }
+                    return status;
+                }
+                // bin
+                let paths = environment.get('PATH').split(':');
+                for (let path of paths) {
+                    let file = getFile(path + '/' + args[0]);
+                    if (file !== null) {
+                        if ((file.mode & 0b001) !== 0) {
                             if (file.hasOwnProperty('exec')) {
                                 let status = file.exec(args, stdin, stdout, stderr, wd, environment);
-                                console.log('arghhhhhh 1');
+                                console.log('argghhhhhhh 2');
                                 if (status instanceof Promise) {
-                                    return yield status;
+                                    console.log('awaiting...');
+                                    let val = yield status;
+                                    console.log('done waitinggggg');
+                                    return val;
                                 }
                                 console.log('did not await');
                                 return status;
@@ -3200,132 +3315,9 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                                 return yield execute(file.data, stdin, stdout, stderr, args, false);
                             }
                         }
-                        return 0;
                     }
-                    if (aliases.has(args[0])) {
-                        Array.prototype.splice.apply(args, [0, 1].concat(aliases.get(args[0])));
-                    }
-                    // builtin
-                    if (args[0] === 'cd' || args[0] === 'pushd') {
-                        if (args.length === 1) {
-                            wd = resolvePath('~', wd, environment);
-                            return 0;
-                        }
-                        if (args[1] === '-') {
-                            args[1] = lastdir;
-                            stdout.write(lastdir + '\n');
-                        }
-                        let path = resolvePath(args[1], wd, environment);
-                        if (getFile(path) !== null) {
-                            stderr.write('-: cd: ' + args[1] + ': Not a directory\n');
-                            return 1;
-                        }
-                        if (!files.has(path)) {
-                            stderr.write('-: cd: ' + args[1] + ': No such file or directory\n');
-                            return 2;
-                        }
-                        if (args[0] === 'pushd') {
-                            dirstack.unshift(wd);
-                            stdout.write(path + ' ' + dirstack.join(' ') + '\n');
-                        }
-                        lastdir = wd;
-                        wd = path;
-                        return 0;
-                    }
-                    else if (args[0] === 'popd') {
-                        let path = dirstack.shift();
-                        if (getFile(path) !== null) {
-                            stderr.write('-: cd: ' + args[1] + ': Not a directory\n');
-                            return 1;
-                        }
-                        if (!files.has(path)) {
-                            stderr.write('-: cd: ' + args[1] + ': No such file or directory\n');
-                            return 2;
-                        }
-                        lastdir = wd;
-                        wd = path;
-                        stdout.write(wd + ' ' + dirstack.join(' ') + '\n');
-                        return 0;
-                    }
-                    else if (args[0] === 'dirs') {
-                        stdout.write(wd + ' ' + dirstack.join(' ') + '\n');
-                        return 0;
-                    }
-                    else if (args[0] === 'exit') {
-                        exit();
-                        return 0;
-                    }
-                    else if (args[0] === 'function') {
-                        let parts = /function ([^\{]+) \{([^\}]*)\}/.exec(line);
-                        if (parts === null) {
-                            stderr.write('function: syntax error\n');
-                            return 1;
-                        }
-                        functions.set(parts[1], parts[2]);
-                        return 0;
-                    }
-                    else if (args[0] === 'alias') {
-                        if (args.length === 1) {
-                            for (let key of aliases.keys()) {
-                                stdout.write('alias ' + key + '=\'' + aliases.get(key).join(' ') + '\'\n');
-                            }
-                            return 0;
-                        }
-                        for (let arg = 1; arg < args.length; arg++) {
-                            let i = args[arg].indexOf('=');
-                            if (i === -1) {
-                                if (!aliases.has(args[arg])) {
-                                    stderr.write('-: alias: ' + args[arg] + ': not found\n');
-                                    continue;
-                                }
-                                stdout.write('alias ' + args[arg] + '=\'' + aliases.get(args[arg]).join(' ') + '\'\n');
-                                continue;
-                            }
-                            aliases.set(args[arg].substring(0, i), getArgs(args[arg].substring(i + 1)));
-                            continue;
-                        }
-                        return 0;
-                    }
-                    else if (args[0] === 'history') {
-                        for (let i = 0; i < history.length; i++) {
-                            stdout.write('    '.substring(Math.log10(i)) + i + '  ' + history[i] + '\n');
-                        }
-                        return 0;
-                    }
-                    if (functions.has(args[0])) {
-                        let status = execute(functions.get(args[0]), stdin, stdout, stderr, args, false);
-                        if (status instanceof Promise) {
-                            return yield status;
-                        }
-                        return status;
-                    }
-                    // bin
-                    let paths = environment.get('PATH').split(':');
-                    for (let path of paths) {
-                        let file = getFile(path + '/' + args[0]);
-                        if (file !== null) {
-                            if ((file.mode & 0b001) !== 0) {
-                                if (file.hasOwnProperty('exec')) {
-                                    let status = file.exec(args, stdin, stdout, stderr, wd, environment);
-                                    console.log('argghhhhhhh 2');
-                                    if (status instanceof Promise) {
-                                        console.log('awaiting...');
-                                        let val = yield status;
-                                        console.log('done waitinggggg');
-                                        return val;
-                                    }
-                                    console.log('did not await');
-                                    return status;
-                                }
-                                else {
-                                    // TODO: make new shell here instead of reusing?
-                                    return yield execute(file.data, stdin, stdout, stderr, args, false);
-                                }
-                            }
-                        }
-                    }
-                    stderr.write('-: ' + args[0] + ': command not found\n');
                 }
+                stderr.write('-: ' + args[0] + ': command not found\n');
             });
             let lastCtrl = null;
             let lastKey = '';
