@@ -2249,6 +2249,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                             mode: 0b001,
                             exec: function (args, stdin, stdout, stderr, wd, env) {
                                 stdout.write(wd + '\n');
+                                return 0;
                             }
                         },
                         'ls': {
@@ -2275,6 +2276,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                                     if (i < args.length - 1) {
                                         stdout.write('\n');
                                     }
+                                    return 0;
                                 }
                             }
                         },
@@ -2284,6 +2286,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                                 stdout.write('AshOS aosh\n');
                                 // let flags = parseFlags(args)
                                 // stdout.write(opts.join(' ') + '\n')
+                                return 0;
                             }
                         },
                         'env': {
@@ -2292,6 +2295,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                                 for (let key of env.keys()) {
                                     stdout.write(key + '=' + env.get(key) + '\n');
                                 }
+                                return 0;
                             }
                         },
                         'printenv': {
@@ -2300,6 +2304,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                                 for (let i = 1; i < args.length; i++) {
                                     stdout.write(env.get(args[i]) + '\n');
                                 }
+                                return 0;
                             }
                         },
                         'export': {
@@ -2318,6 +2323,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                                     return;
                                 }
                                 env.set(args[1].substring(0, i), args[1].substring(i + 1));
+                                return 0;
                             }
                         },
                         'unset': {
@@ -2329,6 +2335,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                                         env.delete(args[i]);
                                     }
                                 }
+                                return 0;
                             }
                         },
                         'teststdin': {
@@ -2343,6 +2350,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                                         }
                                         stdout.write(s);
                                     }
+                                    return 0;
                                 });
                             }
                         },
@@ -2350,6 +2358,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                             mode: 0b001,
                             exec: function (args, stdin, stdout, stderr, wd, env) {
                                 stdout.write(args.slice(1).join(' ') + '\n');
+                                return 0;
                             }
                         },
                         'aosh': {
@@ -2368,6 +2377,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                                     else {
                                         stderr.write('File not found\n');
                                     }
+                                    return 0;
                                 });
                             }
                         },
@@ -2394,6 +2404,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                                         stderr.write('mkdir: ' + args[i] + ': File exists\n');
                                     }
                                 }
+                                return 0;
                             }
                         },
                         'rm': {
@@ -2413,6 +2424,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                                         parent.contents.delete(getFilename(path));
                                     }
                                 }
+                                return 0;
                             }
                         },
                         'mv': {
@@ -2466,6 +2478,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                                         dest.contents.set(getFilename(path), obj);
                                     }
                                 }
+                                return 0;
                             }
                         },
                         'rmdir': {
@@ -2493,6 +2506,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                                         files.delete(path);
                                     }
                                 }
+                                return 0;
                             }
                         },
                         'touch': {
@@ -2516,12 +2530,14 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                                         stderr.write('touch: ' + args[i] + ': File exists\n');
                                     }
                                 }
+                                return 0;
                             }
                         },
                         'save': {
                             mode: 0b001,
                             exec: function (args, stdin, stdout, stderr, wd, env) {
                                 saveFs();
+                                return 0;
                             }
                         },
                         'cat': {
@@ -2538,7 +2554,6 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                                         while (true) {
                                             let [e, err] = yield Promise.race([dbgStdin.read(), dbgStdin.readKey()]);
                                             // let [e, err] = await dbgStdin.read()
-                                            console.log('blarf', e);
                                             if (err !== null) {
                                                 return 0;
                                             }
@@ -2551,12 +2566,12 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                                             }
                                             if (code === CODE_STRING) {
                                                 typed += e;
-                                                return;
+                                                continue;
                                             }
                                             if (code === EOF) {
                                                 stdout.write(typed + e + '\n');
                                                 typed = '';
-                                                return;
+                                                return 0;
                                             }
                                             if (e.ctrlKey && e.key === 'd') {
                                                 if (typed !== '') {
@@ -2567,7 +2582,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                                                 dbgPrompt = typed;
                                                 popProg();
                                                 stale = true;
-                                                return;
+                                                return 0;
                                             }
                                             if (e.key === 'Backspace') {
                                                 if (typed.length > 0) {
@@ -2576,7 +2591,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                                                     cursorPos--;
                                                     stale = true;
                                                 }
-                                                return;
+                                                continue;
                                             }
                                             if (e.key === 'Enter') {
                                                 stdout.write(typed + '\n');
@@ -2596,15 +2611,16 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                                         let file = getFile(resolvePath(args[i], wd, env));
                                         if (file === null) {
                                             stderr.write('cat: file not found\n');
-                                            return;
+                                            return 1;
                                         }
                                         if (!file.hasOwnProperty('data')) {
                                             stderr.write('cat: cannot read file\n');
-                                            return;
+                                            return 1;
                                         }
                                         stdout.write(file.data);
                                     }
                                     console.log('exited cat');
+                                    return 0;
                                 });
                             }
                         },
@@ -3008,7 +3024,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                                                 dbgPrompt = '';
                                                 cursorPos = 0;
                                                 popProg();
-                                                return;
+                                                return 0;
                                             }
                                             continue;
                                         }
@@ -3051,6 +3067,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                                             dbgPrompt = '';
                                             cursorPos = 0;
                                             popProg();
+                                            return 0;
                                         }
                                     }
                                 });
