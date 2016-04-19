@@ -1,19 +1,1192 @@
-var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promise, generator) {
-    return new Promise(function (resolve, reject) {
-        generator = generator.call(thisArg, _arguments);
-        function cast(value) { return value instanceof Promise && value.constructor === Promise ? value : new Promise(function (resolve) { resolve(value); }); }
-        function onfulfill(value) { try { step("next", value); } catch (e) { reject(e); } }
-        function onreject(value) { try { step("throw", value); } catch (e) { reject(e); } }
-        function step(verb, value) {
-            var result = generator[verb](value);
-            result.done ? resolve(result.value) : cast(result.value).then(onfulfill, onreject);
-        }
-        step("next", void 0);
+var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, generator) {
+    return new (P || (P = Promise))(function (resolve, reject) {
+        function fulfilled(value) { try { step(generator.next(value)); } catch (e) { reject(e); } }
+        function rejected(value) { try { step(generator.throw(value)); } catch (e) { reject(e); } }
+        function step(result) { result.done ? resolve(result.value) : new P(function (resolve) { resolve(result.value); }).then(fulfilled, rejected); }
+        step((generator = generator.apply(thisArg, _arguments)).next());
     });
 };
+((global) => {
+    'use strong';
+    var Error;
+    (function (Error) {
+        Error[Error["eof"] = 0] = "eof";
+        Error[Error["closed"] = 1] = "closed";
+        Error[Error["unexpectedEof"] = 2] = "unexpectedEof";
+        Error[Error["unexpectedToken"] = 3] = "unexpectedToken";
+        Error[Error["unknownError"] = 4] = "unknownError";
+        Error[Error["unknownToken"] = 5] = "unknownToken";
+    })(Error || (Error = {}));
+    global.BashError = Error;
+    function delay(ms) {
+        return new Promise(resolve => setTimeout(resolve, ms));
+    }
+    class ReadWriter {
+        constructor() {
+            this.buf = [];
+            this.at = 0;
+            this.err = null;
+            this.resume = [];
+        }
+        wait() {
+            return new Promise(resolve => {
+                if (this.err !== null) {
+                    resolve(this.err);
+                    return;
+                }
+                this.resume.push(resolve);
+            });
+        }
+        read() {
+            return __awaiter(this, void 0, Promise, function* () {
+                if (this.buf.length === 0) {
+                    this.err = yield this.wait();
+                }
+                if (this.err !== null && this.buf.length === 0) {
+                    return ['', this.err];
+                }
+                let s;
+                if (this.at > 0) {
+                    s = [this.buf.shift().substring(this.at) + this.buf.join(''), null];
+                    this.at = 0;
+                }
+                else {
+                    s = [this.buf.join(''), null];
+                }
+                this.buf.length = 0;
+                return s;
+            });
+        }
+        readChar() {
+            return __awaiter(this, void 0, Promise, function* () {
+                let err;
+                while (this.buf.length === 0) {
+                    err = yield this.wait();
+                    if (err !== null) {
+                        break;
+                    }
+                    while (this.buf.length > 0 && this.buf[0].length === 0) {
+                        this.buf.shift();
+                        this.at = 0;
+                    }
+                }
+                if (err !== null && this.buf.length === 0) {
+                    return ['', err];
+                }
+                let s = [this.buf[0][this.at], null];
+                this.at++;
+                if (this.at >= this.buf[0].length) {
+                    this.at = 0;
+                    this.buf.shift();
+                }
+                return s;
+            });
+        }
+        peek() {
+            return __awaiter(this, void 0, Promise, function* () {
+                let err;
+                while (this.buf.length === 0) {
+                    err = yield this.wait();
+                    if (err !== null) {
+                        break;
+                    }
+                    while (this.buf.length > 0 && this.buf[0].length === 0) {
+                        this.buf.shift();
+                        this.at = 0;
+                    }
+                }
+                if (err !== null && this.buf.length === 0) {
+                    return ['', err];
+                }
+                let s = [this.buf[0][this.at], null];
+                return s;
+            });
+        }
+        write(s) {
+            if (this.err !== null) {
+                return this.err;
+            }
+            this.buf.push(s);
+            while (this.resume.length > 0 && this.buf.length > 0) {
+                this.resume.shift()(null);
+            }
+            return null;
+        }
+        readSync() {
+            let s;
+            if (this.at > 0) {
+                s = [this.buf.shift().substring(this.at) + this.buf.join(''), this.err];
+                this.at = 0;
+            }
+            else {
+                s = [this.buf.join(''), this.err];
+            }
+            this.buf.length = 0;
+            return s;
+        }
+        close() {
+            if (this.err !== null) {
+                return this.err;
+            }
+            while (this.resume.length > 0) {
+                this.resume.pop()(Error.eof);
+            }
+            this.err = Error.eof;
+            return null;
+        }
+        reset() {
+            this.err = null;
+            this.buf.length = 0;
+            while (this.resume.length > 0) {
+                this.resume.pop()(Error.eof);
+            }
+        }
+    }
+    global.ReadWriter = ReadWriter;
+    class Scanner {
+        constructor(r) {
+            this.reader = r;
+        }
+        scan(test) {
+            return __awaiter(this, void 0, Promise, function* () {
+                let s = '';
+                let c;
+                let err;
+                while ([c, err] = yield this.reader.peek(), err === null && test(c)) {
+                    [c, err] = yield this.reader.readChar();
+                    if (err !== null) {
+                        return [s, err];
+                    }
+                    s += c;
+                }
+                return [s, err];
+            });
+        }
+        peek() {
+            return this.reader.peek();
+        }
+        read() {
+            return this.reader.readChar();
+        }
+        debug(test = Scanner.test.ident) {
+            this.scan(test).then(v => console.log('scanned', '"' + v[0] + '"', v[1] === null ? null : Error[v[1]]));
+        }
+    }
+    Scanner.test = {
+        ident: (s) => (s >= 'a' && s <= 'z') ||
+            (s >= 'A' && s <= 'Z') ||
+            (s >= '0' && s <= '9') ||
+            s === '_',
+        digit: (s) => s >= '0' && s <= '9',
+        letter: (s) => (s >= 'a' && s <= 'z') || (s >= 'A' && s <= 'Z'),
+        whitespace: (s) => (s === ' ' || s === '\t' || s === '\v'),
+        notQuot: (s) => s !== '\''
+    };
+    global.Scanner = Scanner;
+    var TokenKind;
+    (function (TokenKind) {
+        TokenKind[TokenKind["whitespace"] = 0] = "whitespace";
+        TokenKind[TokenKind["identifier"] = 1] = "identifier";
+        TokenKind[TokenKind["lparen"] = 2] = "lparen";
+        TokenKind[TokenKind["rparen"] = 3] = "rparen";
+        TokenKind[TokenKind["pipe"] = 4] = "pipe";
+        TokenKind[TokenKind["pipepipe"] = 5] = "pipepipe";
+        TokenKind[TokenKind["amp"] = 6] = "amp";
+        TokenKind[TokenKind["ampamp"] = 7] = "ampamp";
+        TokenKind[TokenKind["lt"] = 8] = "lt";
+        TokenKind[TokenKind["ltlt"] = 9] = "ltlt";
+        TokenKind[TokenKind["ltlparen"] = 10] = "ltlparen";
+        TokenKind[TokenKind["ltltlt"] = 11] = "ltltlt";
+        TokenKind[TokenKind["gt"] = 12] = "gt";
+        TokenKind[TokenKind["gtgt"] = 13] = "gtgt";
+        TokenKind[TokenKind["hash"] = 14] = "hash";
+        TokenKind[TokenKind["dol"] = 15] = "dol";
+        TokenKind[TokenKind["lbrace"] = 16] = "lbrace";
+        TokenKind[TokenKind["rbrace"] = 17] = "rbrace";
+        TokenKind[TokenKind["semicolon"] = 18] = "semicolon";
+        TokenKind[TokenKind["unknown"] = 19] = "unknown";
+        TokenKind[TokenKind["newline"] = 20] = "newline";
+        TokenKind[TokenKind["backslash"] = 21] = "backslash";
+        TokenKind[TokenKind["quot"] = 22] = "quot";
+        TokenKind[TokenKind["dblquot"] = 23] = "dblquot";
+        TokenKind[TokenKind["backtick"] = 24] = "backtick";
+        TokenKind[TokenKind["sub"] = 25] = "sub";
+        TokenKind[TokenKind["pipeamp"] = 26] = "pipeamp";
+        TokenKind[TokenKind["oneamp"] = 27] = "oneamp";
+        TokenKind[TokenKind["gtamp"] = 28] = "gtamp";
+        TokenKind[TokenKind["redirect1"] = 29] = "redirect1";
+        TokenKind[TokenKind["redirect2"] = 30] = "redirect2";
+        TokenKind[TokenKind["redirect1to2"] = 31] = "redirect1to2";
+        TokenKind[TokenKind["redirect2to1"] = 32] = "redirect2to1";
+    })(TokenKind || (TokenKind = {}));
+    // todo: algorithm doesn't recurse right through this tree
+    // currently requires that all steps be valid operators
+    // {
+    let operators = {
+        '(': TokenKind.lparen,
+        ')': TokenKind.rparen,
+        '|': {
+            '|': TokenKind.pipe,
+            '||': TokenKind.pipepipe,
+            '|&': TokenKind.pipeamp // TODO
+        },
+        '&': {
+            '&': TokenKind.amp,
+            '&&': TokenKind.ampamp
+        },
+        '<': {
+            '<': TokenKind.lt,
+            '<(': TokenKind.ltlparen,
+            '<<': {
+                '<<': TokenKind.ltlt,
+                // << will cause a special shell command that reads a chunk of data line by line?
+                // actually, just need real ways for programs to read from shell
+                // read line, read character (like now)
+                '<<<': TokenKind.ltltlt // TODO: only scan one identifier? (for a lot of these)
+            }
+        },
+        '>': {
+            '>': TokenKind.gt,
+            '>>': TokenKind.gtgt,
+            '>&': TokenKind.gtamp // TODO write stdout and stderr
+        },
+        /*'1': {
+          '1>': {
+            '1>': TokenKind.redirect1,
+            '1>&': {
+              '1>&2': TokenKind.redirect1to2
+            }
+          }
+        },
+        '2': {
+          '2>': {
+            '2>': TokenKind.redirect2,
+            '2>&': {
+              '2>&1': TokenKind.redirect2to1
+            }
+          }
+        },*/
+        '#': TokenKind.hash,
+        '$': {
+            '$': TokenKind.dol,
+            '$(': TokenKind.sub
+        },
+        // '{': TokenKind.lbrace,
+        // '}': TokenKind.rbrace,
+        ';': TokenKind.semicolon,
+        '\n': TokenKind.newline,
+        '\\': TokenKind.backslash,
+        '\'': TokenKind.quot,
+        '"': TokenKind.dblquot,
+        '`': TokenKind.backtick
+    };
+    let notOperator = (s) => !operators.hasOwnProperty(s);
+    let nonOpIdent = (s) => s !== ' ' && s !== '\t' && s !== '\v' && !operators.hasOwnProperty(s);
+    class Token {
+    }
+    class Lexer {
+        constructor(s) {
+            this.scanOverride = null;
+            this.scanner = s;
+        }
+        debug() {
+            return __awaiter(this, void 0, void 0, function* () {
+                let t;
+                let err;
+                let results = [];
+                while ([t, err] = yield this.next()) {
+                    if (t === null) {
+                        results.push({ token: null, value: null, error: Error[err] });
+                        if (err !== null) {
+                            break;
+                        }
+                        continue;
+                    }
+                    results.push({ token: TokenKind[t.kind], value: t.value, error: Error[err] || err });
+                    if (err !== null) {
+                        break;
+                    }
+                }
+                global.lastResults = results;
+                global.console.table(results);
+            });
+        }
+        read() {
+            return __awaiter(this, void 0, Promise, function* () {
+                let val = [null, null];
+                let [c, err] = yield this.scanner.peek();
+                if (err !== null) {
+                    val[1] = err;
+                    return val;
+                }
+                /* let actuallyOperator = false // this just needs to be redone to properly recurse backward through tree.. dumb hacky workaround
+                let unread = ''
+                if (Scanner.test.digit(c)) {
+                  let [digit, err] = await this.scanner.read()
+                  ;[c, err] = await this.scanner.peek()
+                  if (err !== null && operators[digit + c]) {
+                    actuallyOperator = true
+                  } else {
+                    unread = digit
+                  }
+                } */
+                if (notOperator(c)) {
+                    if (Scanner.test.whitespace(c)) {
+                        let [s, err] = yield this.scanner.scan(Scanner.test.whitespace);
+                        if (err !== null && err !== Error.eof) {
+                            // if we hit the end we don't care about getting an error here
+                            // the error will be there when we come back
+                            // would rather return [null, Error.eof] than the last token w/eof
+                            val[1] = err;
+                            return val;
+                        }
+                        val[0] = {
+                            kind: TokenKind.whitespace,
+                            value: s
+                        };
+                        return val;
+                    }
+                    let [s, err] = yield this.scanner.scan(nonOpIdent);
+                    if (err !== null && err !== Error.eof) {
+                        val[1] = err;
+                        return val;
+                    }
+                    val[0] = {
+                        kind: TokenKind.identifier,
+                        value: s
+                    };
+                    return val;
+                }
+                let tok;
+                [c, err] = yield this.scanner.read();
+                if (err !== null) {
+                    val[1] = err;
+                    return val;
+                }
+                if (typeof operators[c] === 'object') {
+                    let at = operators[c];
+                    let ch;
+                    while ([ch, err] = yield this.scanner.peek(), err === null) {
+                        if (!at.hasOwnProperty(c + ch)) {
+                            tok = at[c];
+                            break;
+                        }
+                        [ch, err] = yield this.scanner.read();
+                        if (err !== null) {
+                            val[1] = err;
+                            return val;
+                        }
+                        if (typeof at[c + ch] === 'object') {
+                            c = c + ch;
+                            at = at[c];
+                            continue;
+                        }
+                        c = c + ch;
+                        tok = at[c];
+                        break;
+                    }
+                    if (err !== null) {
+                        tok = at[c];
+                    }
+                }
+                else {
+                    tok = operators[c];
+                }
+                if (tok === TokenKind.backslash) {
+                    [c, err] = yield this.scanner.read();
+                    if (err !== null) {
+                        val[1] = err === Error.closed || err === Error.eof ? Error.unexpectedEof : err;
+                        return val;
+                    }
+                    if (c === '\n') {
+                        tok = TokenKind.backslash;
+                    }
+                    else {
+                        tok = TokenKind.identifier;
+                    }
+                }
+                val[0] = {
+                    kind: tok,
+                    value: c
+                };
+                return val;
+            });
+        }
+        next() {
+            return __awaiter(this, void 0, Promise, function* () {
+                if (this.scanOverride !== null) {
+                    let [s, err] = yield this.scanner.scan(this.scanOverride);
+                    this.scanOverride = null;
+                    if (err !== null) {
+                        return [null, err];
+                    }
+                    let ch;
+                    [ch, err] = yield this.scanner.read();
+                    return [
+                        {
+                            kind: TokenKind.identifier,
+                            value: s
+                        },
+                        err
+                    ];
+                }
+                let val = '';
+                let kind = null;
+                let token = null;
+                let error = null;
+                while (true) {
+                    let [tok, err] = yield this.read();
+                    if (err !== null) {
+                        error = err;
+                        break;
+                    }
+                    if (tok.kind !== TokenKind.backslash) {
+                        val += tok.value;
+                        kind = tok.kind;
+                    }
+                    if (kind === null) {
+                        continue;
+                    }
+                    if (kind === TokenKind.identifier) {
+                        let [c, err] = yield this.scanner.peek();
+                        if (err !== null) {
+                            if (err !== Error.closed && err !== Error.eof) {
+                                error = err;
+                            }
+                            break;
+                        }
+                        if (c === '\\' || (notOperator(c) && !Scanner.test.whitespace(c))) {
+                            continue;
+                        }
+                        break;
+                    }
+                    if (kind === TokenKind.whitespace) {
+                        let [c, err] = yield this.scanner.peek();
+                        if (err !== null) {
+                            if (err !== Error.closed && err !== Error.eof) {
+                                error = err;
+                            }
+                            break;
+                        }
+                        if (Scanner.test.whitespace(c)) {
+                            continue;
+                        }
+                    }
+                    break;
+                }
+                if (error === null) {
+                    token = {
+                        kind: kind,
+                        value: val
+                    };
+                }
+                return [token, error];
+            });
+        }
+    }
+    global.Lexer = Lexer;
+    var NodeKind;
+    (function (NodeKind) {
+        NodeKind[NodeKind["sequence"] = 1] = "sequence";
+        NodeKind[NodeKind["join"] = 2] = "join";
+        NodeKind[NodeKind["ident"] = 4] = "ident";
+        NodeKind[NodeKind["split"] = 8] = "split";
+        NodeKind[NodeKind["whitespace"] = 16] = "whitespace";
+    })(NodeKind || (NodeKind = {}));
+    class Sequence {
+        constructor() {
+            this.kind = NodeKind.sequence;
+            this.body = [];
+            this.parent = null;
+        }
+        parse(t, lex) {
+            return [this, null];
+        }
+        last() {
+            if (this.body.length === 0) {
+                return [null, Error.unexpectedToken];
+            }
+            return [this.body[this.body.length - 1], null];
+        }
+        pop() {
+            if (this.body.length === 0) {
+                return [null, Error.unexpectedToken];
+            }
+            let ast = this.body.pop();
+            ast.parent = null;
+            return [ast, null];
+        }
+        push(ast) {
+            this.body.push(ast);
+            ast.parent = this;
+            return null;
+        }
+        run(host, stdin, stdout, stderr) {
+            return __awaiter(this, void 0, Promise, function* () {
+                console.log('Generic Sequence run');
+                for (let ast of this.body) {
+                    console.log('ran: ', yield ast.run(host, stdin, stdout, stderr));
+                }
+                return 0;
+            });
+        }
+    }
+    class Join {
+        constructor(left, right) {
+            this.kind = NodeKind.join;
+            this.parent = null;
+            this.left = left;
+            this.left.parent = this;
+            this.right = right;
+            this.right.parent = this;
+        }
+        findScript() {
+            let parent = this.parent;
+            while (parent !== null && !(parent instanceof Script)) {
+                parent = parent.parent;
+            }
+            return parent;
+        }
+        parse(t, lex) {
+            console.log('Join shouldn\'t be parsing');
+            return [this, null];
+        }
+        pop() {
+            if (this.right === null) {
+                return [null, Error.unexpectedToken];
+            }
+            let right = this.right;
+            this.right = null;
+            return [right, null];
+        }
+        push(ast) {
+            if (this.right !== null) {
+                return Error.unexpectedToken;
+            }
+            this.right = ast;
+            ast.parent = this;
+            return null;
+        }
+        run(host, stdin, stdout, stderr) {
+            return __awaiter(this, void 0, Promise, function* () {
+                console.log('Generic Join run');
+                let st1 = yield this.left.run(host, stdin, stdout, stderr);
+                let st2 = yield this.right.run(host, stdin, stdout, stderr);
+                console.log('Join ended:', st1, st2);
+                return st1 + st2;
+            });
+        }
+    }
+    class Pipe extends Join {
+        run(host, stdin, stdout, stderr) {
+            return __awaiter(this, void 0, Promise, function* () {
+                let rw = new ReadWriter();
+                let left = this.left.run(host, stdin, rw, stderr);
+                let right = this.right.run(host, rw, stdout, stderr);
+                let status = yield Promise.race([left, right]);
+                rw.close();
+                return status;
+            });
+        }
+    }
+    class And extends Join {
+        run(host, stdin, stdout, stderr) {
+            return __awaiter(this, void 0, Promise, function* () {
+                let status = yield this.left.run(host, stdin, stdout, stderr);
+                if (status === 0) {
+                    status = yield this.right.run(host, stdin, stdout, stderr);
+                }
+                return status;
+            });
+        }
+    }
+    class Or extends Join {
+        run(host, stdin, stdout, stderr) {
+            return __awaiter(this, void 0, Promise, function* () {
+                let status = yield this.left.run(host, stdin, stdout, stderr);
+                if (status !== 0) {
+                    status = yield this.right.run(host, stdin, stdout, stderr);
+                }
+                return status;
+            });
+        }
+    }
+    class File extends ReadWriter {
+        constructor(filename, content, changed) {
+            super();
+            this.changed = null;
+            this.content = '';
+            this.filename = filename;
+            this.changed = changed;
+            if (content) {
+                this.content = content;
+                super.write(content);
+            }
+        }
+        write(s) {
+            let err = super.write(s);
+            if (err !== null) {
+                return err;
+            }
+            this.content += s;
+            this.changed && this.changed(this.content);
+            return null;
+        }
+        clear() {
+            if (this.err !== null) {
+                return this.err;
+            }
+            this.content = '';
+            this.changed && this.changed(this.content);
+            return null;
+        }
+    }
+    global.FileStream = File;
+    class Write extends Join {
+        constructor(...args) {
+            super(...args);
+            this.clear = true;
+        }
+        run(host, stdin, stdout, stderr) {
+            return __awaiter(this, void 0, Promise, function* () {
+                let fnrw = new ReadWriter();
+                let status = yield this.right.run(host, stdin, fnrw, stderr);
+                let rw = new ReadWriter();
+                let [s, err] = fnrw.readSync();
+                if (err !== null) {
+                    return -1;
+                }
+                let file = this.findScript().getFile(s);
+                if (this.clear) {
+                    err = file.clear();
+                    if (err !== null) {
+                        return -2;
+                    }
+                }
+                status = yield this.left.run(host, stdin, file, stderr);
+                err = file.close();
+                return status !== 0 ? status : (err === null ? 0 : 1);
+            });
+        }
+    }
+    class Append extends Write {
+        constructor(...args) {
+            super(...args);
+            this.clear = false;
+        }
+    }
+    class Read extends Join {
+        run(host, stdin, stdout, stderr) {
+            return __awaiter(this, void 0, Promise, function* () {
+                let fnrw = new ReadWriter();
+                let status = yield this.right.run(host, stdin, fnrw, stderr);
+                let rw = new ReadWriter();
+                let [s, err] = fnrw.readSync();
+                if (err !== null) {
+                    return -1;
+                }
+                let file = this.findScript().getFile(s);
+                file.close();
+                status = yield this.left.run(host, file, stdout, stderr);
+                return status !== 0 ? status : (err === null ? 0 : 1);
+            });
+        }
+    }
+    class ReadStr extends Join {
+        run(host, stdin, stdout, stderr) {
+            return __awaiter(this, void 0, Promise, function* () {
+                let fnrw = new ReadWriter();
+                let status = yield this.right.run(host, stdin, fnrw, stderr);
+                fnrw.close();
+                status = yield this.left.run(host, fnrw, stdout, stderr);
+                return status;
+            });
+        }
+    }
+    let joinTokens = {
+        [TokenKind.lt]: Read,
+        [TokenKind.ltltlt]: ReadStr,
+        [TokenKind.gt]: Write,
+        [TokenKind.gtgt]: Append,
+        [TokenKind.pipe]: Pipe,
+        [TokenKind.pipepipe]: Or,
+        [TokenKind.ampamp]: And
+    };
+    let joinFile = {
+        [TokenKind.ltltlt]: true,
+        [TokenKind.lt]: true,
+        [TokenKind.gt]: true,
+        [TokenKind.gtgt]: true
+    };
+    class Comment {
+        constructor(parent) {
+            this.kind = NodeKind.whitespace;
+            this.parent = null;
+            this.parent = parent;
+        }
+        parse(t, lex) {
+            if (t.kind === TokenKind.newline) {
+                return this.parent.parse(t, lex);
+            }
+            return [this, null];
+        }
+        pop() {
+            return [null, null];
+        }
+        push(ast) {
+            return null;
+        }
+        run(host, stdin, stdout, stderr) {
+            return __awaiter(this, void 0, Promise, function* () {
+                return 0;
+            });
+        }
+    }
+    class Command extends Sequence {
+        constructor(...args) {
+            super(...args);
+            this.joined = false;
+            this.paren = false;
+        }
+        parse(t, lex) {
+            let command;
+            let join;
+            let parent;
+            let sub;
+            switch (t.kind) {
+                case TokenKind.newline:
+                    parent = this.parent;
+                    while (parent !== null && !(parent instanceof Script)) {
+                        parent = parent.parent;
+                    }
+                    if (parent === null) {
+                        return [null, Error.unknownError];
+                    }
+                    return [parent, null];
+                case TokenKind.identifier:
+                    if (this.joined) {
+                        return [null, Error.unexpectedToken];
+                    }
+                    this.push(new Ident(t.value));
+                    return [this, null];
+                case TokenKind.lparen:
+                    if (this.body.length !== 0) {
+                        return [null, Error.unexpectedToken];
+                    }
+                    command = new ParenCommand();
+                    this.push(command);
+                    let cmd = new Command();
+                    command.push(cmd);
+                    return [cmd, null];
+                case TokenKind.rparen:
+                    parent = this.parent;
+                    while (parent !== null && !((parent instanceof Command) && parent.paren)) {
+                        parent = parent.parent;
+                    }
+                    if (parent === null) {
+                        return [null, Error.unexpectedToken];
+                    }
+                    if (parent instanceof Sub) {
+                        return [parent.parent, null];
+                    }
+                    parent.joined = true;
+                    return [parent, null];
+                case TokenKind.whitespace:
+                    if (this.body.length > 0 && (this.last()[0].kind & (NodeKind.ident | NodeKind.split)) !== 0) {
+                        this.push(new Whitespace(t.value));
+                    }
+                    return [this, null];
+                case TokenKind.dol:
+                    let v = new Variable();
+                    this.push(v);
+                    return [v, null];
+                case TokenKind.sub:
+                    sub = new Sub();
+                    this.push(sub);
+                    command = new Command();
+                    sub.push(command);
+                    return [command, null];
+                case TokenKind.backtick:
+                    parent = this.parent;
+                    while (parent !== null && !(parent instanceof Sub)) {
+                        parent = parent.parent;
+                    }
+                    if (parent !== null) {
+                        return [parent.parent, null];
+                    }
+                    sub = new Sub();
+                    this.push(sub);
+                    command = new Command();
+                    sub.push(command);
+                    return [command, null];
+                case TokenKind.quot:
+                    let q = new Quote();
+                    this.push(q);
+                    lex.scanOverride = Scanner.test.notQuot;
+                    return [q, null];
+                case TokenKind.dblquot:
+                    let dq = new DblQuote();
+                    this.push(dq);
+                    return [dq, null];
+                case TokenKind.hash:
+                    return [new Comment(this), null];
+            }
+            if (!this.joined && this.body.length === 0) {
+                return [null, Error.unexpectedToken];
+            }
+            if (joinTokens.hasOwnProperty(t.kind)) {
+                let parent = this.parent;
+                let [_, err] = parent.pop();
+                if (err !== null) {
+                    return [null, err];
+                }
+                command = (joinFile.hasOwnProperty(t.kind) ? new NotCommand() : new Command());
+                join = new joinTokens[t.kind](this, command);
+                parent.push(join);
+                return [command, null];
+            }
+            return [this, Error.unknownToken];
+        }
+        run(host, stdin, stdout, stderr) {
+            return __awaiter(this, void 0, Promise, function* () {
+                let rw = new ReadWriter();
+                let oargs = [];
+                let status = 0;
+                let first = true;
+                let err;
+                let args = [];
+                let arg = '';
+                let last = NodeKind.whitespace;
+                for (let ast of this.body) {
+                    if (ast.kind === NodeKind.whitespace) {
+                        if (last !== NodeKind.whitespace) {
+                            args.push(arg);
+                            arg = '';
+                        }
+                        last = ast.kind;
+                        continue;
+                    }
+                    status = yield ast.run(host, stdin, rw, stderr);
+                    let s;
+                    [s, err] = rw.readSync();
+                    if (err !== null) {
+                        console.log('weird error reading from buffer');
+                    }
+                    if (ast.kind === NodeKind.ident) {
+                        arg += s;
+                    }
+                    else {
+                        let split = s.split(/[\n \t\v]+/g);
+                        arg += split[0];
+                        for (let i = 1; i < split.length; i++) {
+                            args.push(arg);
+                            arg = split[i];
+                        }
+                    }
+                    last = ast.kind;
+                }
+                if (last !== NodeKind.whitespace) {
+                    args.push(arg);
+                }
+                if (args.length > 0) {
+                    // console.log('Command resolved:', args, err ? Error[err] : '')
+                    let promise = host.exec(args, stdin, stdout, stderr);
+                    // promise.then((v) => console.log('finished in exec', v))
+                    promise.catch((v) => console.log('caught in exec', v));
+                    status = yield promise;
+                }
+                return status;
+            });
+        }
+    }
+    class NotCommand extends Command {
+        run(host, stdin, stdout, stderr) {
+            return __awaiter(this, void 0, Promise, function* () {
+                let status;
+                let first = true;
+                for (let ast of this.body) {
+                    if (!first) {
+                        stdout.write(' ');
+                    }
+                    else {
+                        first = false;
+                    }
+                    status = yield ast.run(host, stdin, stdout, stderr);
+                }
+                return status;
+            });
+        }
+    }
+    class ParenCommand extends NotCommand {
+        constructor() {
+            super();
+            this.paren = true;
+        }
+    }
+    class Script extends Command {
+        constructor() {
+            super();
+            this.getFile = (filename) => { return new File(filename); };
+        }
+        parse(t, lex) {
+            if (t.kind === TokenKind.whitespace) {
+                return [this, null];
+            }
+            let command = new Command();
+            this.push(command);
+            let err;
+            [command, err] = command.parse(t, lex);
+            return [command, err];
+        }
+        run(host, stdin, stdout, stderr) {
+            return __awaiter(this, void 0, Promise, function* () {
+                for (let ast of this.body) {
+                    yield ast.run(host, stdin, stdout, stderr);
+                }
+                return 0;
+            });
+        }
+    }
+    global.Script = Script;
+    class Ident {
+        constructor(text) {
+            this.kind = NodeKind.ident;
+            this.parent = null;
+            this.text = text;
+        }
+        // these methods should probably never be called on an Ident.. I think?
+        parse(t, lex) {
+            return [this, Error.unknownError];
+        }
+        pop() {
+            return [null, Error.unknownError];
+        }
+        push(ast) {
+            if (ast.kind === NodeKind.ident) {
+                this.text = ast.text;
+                return null;
+            }
+            return Error.unknownError;
+        }
+        run(host, stdin, stdout, stderr) {
+            return __awaiter(this, void 0, Promise, function* () {
+                stdout.write(this.text);
+                return 0;
+            });
+        }
+    }
+    class Whitespace extends Ident {
+        constructor(text) {
+            super(text);
+            this.kind = NodeKind.whitespace;
+        }
+    }
+    class Quote extends Ident {
+        constructor() {
+            super('');
+            this.kind = NodeKind.ident;
+            this.joined = false;
+        }
+        parse(t, lex) {
+            this.text = t.value;
+            return [this.parent, null];
+        }
+    }
+    class DblQuote extends Sequence {
+        constructor(...args) {
+            super(...args);
+            this.kind = NodeKind.ident;
+            this.joined = false;
+        }
+        parse(t, lex) {
+            let sub;
+            let command;
+            switch (t.kind) {
+                case TokenKind.dblquot:
+                    return [this.parent, null];
+                case TokenKind.dol:
+                    let v = new Variable();
+                    this.push(v);
+                    return [v, null];
+                case TokenKind.sub:
+                    sub = new Sub();
+                    sub.kind = NodeKind.ident;
+                    this.push(sub);
+                    command = new Command();
+                    sub.push(command);
+                    return [command, null];
+                case TokenKind.backtick:
+                    let parent = this.parent;
+                    while (parent !== null && !(parent instanceof Sub)) {
+                        parent = parent.parent;
+                    }
+                    if (parent !== null) {
+                        return [parent.parent, null];
+                    }
+                    sub = new Sub();
+                    sub.kind = NodeKind.ident;
+                    this.push(sub);
+                    command = new Command();
+                    sub.push(command);
+                    return [command, null];
+                default:
+                    this.push(new Ident(t.value));
+                    return [this, null];
+            }
+        }
+        run(host, stdin, stdout, stderr) {
+            return __awaiter(this, void 0, Promise, function* () {
+                let status;
+                for (let ast of this.body) {
+                    status = yield ast.run(host, stdin, stdout, stderr);
+                }
+                return status;
+            });
+        }
+    }
+    class Variable {
+        constructor() {
+            this.kind = NodeKind.split;
+            this.parent = null;
+            this.ident = '';
+        }
+        parse(t, lex) {
+            if (t.kind === TokenKind.identifier) {
+                this.ident += t.value;
+                let tested = /^[0-9a-zA-Z_]+/.exec(this.ident);
+                if (tested === null) {
+                    return this.parent.parse({
+                        kind: TokenKind.identifier,
+                        value: '$' + t.value
+                    }, lex);
+                }
+                if (tested[0].length < this.ident.length) {
+                    let ident = this.ident.substring(tested[0].length);
+                    this.ident = tested[0];
+                    return this.parent.parse({
+                        kind: TokenKind.identifier,
+                        value: ident
+                    }, lex);
+                }
+                return [this, null];
+            }
+            if (this.ident === '') {
+                this.parent.pop();
+                let [ast, err] = this.parent.parse({
+                    kind: TokenKind.identifier,
+                    value: '$'
+                }, lex);
+                if (err !== null) {
+                    return [ast, err];
+                }
+                return ast.parse(t, lex);
+            }
+            return this.parent.parse(t, lex);
+        }
+        pop() {
+            return [null, Error.unknownError];
+        }
+        push() {
+            return Error.unknownError;
+        }
+        run(host, stdin, stdout, stderr) {
+            return __awaiter(this, void 0, Promise, function* () {
+                stdout.write(host.env(this.ident));
+                return 0;
+            });
+        }
+    }
+    class Sub extends NotCommand {
+        constructor(...args) {
+            super(...args);
+            this.kind = NodeKind.split;
+            this.paren = true;
+        }
+        run(host, stdin, stdout, stderr) {
+            return __awaiter(this, void 0, Promise, function* () {
+                let status;
+                let rw = new ReadWriter();
+                for (let ast of this.body) {
+                    status = yield ast.run(host, stdin, rw, stderr);
+                }
+                let [str, err] = rw.readSync();
+                stdout.write(str[str.length - 1] === '\n' ? str.substring(0, str.length - 1) : str);
+                return status;
+            });
+        }
+    }
+    class Parser {
+        constructor(l) {
+            this.lexer = l;
+        }
+        parse() {
+            return __awaiter(this, void 0, Promise, function* () {
+                let script = new Script();
+                let ctx = script;
+                let last = null;
+                let tok = null;
+                let err = null;
+                while (err === null) {
+                    [tok, err] = yield this.lexer.next();
+                    if (err !== null) {
+                        break;
+                    }
+                    [ctx, err] = yield ctx.parse(tok, this.lexer);
+                }
+                /*if (ctx && ctx !== script && ctx.parent.parent !== script && ctx.parent !== script && (err === null || err === Error.eof || err === Error.closed)) {
+                  console.log(ctx, 'wrong eof')
+                  err = Error.unexpectedEof
+                }*/
+                console.log(ctx);
+                if (err === Error.eof) {
+                    // EOF is expected here
+                    err = null;
+                }
+                return [script, err];
+            });
+        }
+        static Parse(input, lex) {
+            return __awaiter(this, void 0, Promise, function* () {
+                let s = new Scanner(input);
+                let l = new Lexer(s);
+                let p = new Parser(l);
+                return p.parse();
+            });
+        }
+        static ParseString(input) {
+            return __awaiter(this, void 0, Promise, function* () {
+                let r = new ReadWriter();
+                r.write(input);
+                r.close();
+                let s = new Scanner(r);
+                let l = new Lexer(s);
+                let p = new Parser(l);
+                return p.parse();
+            });
+        }
+        static debug(input) {
+            return __awaiter(this, void 0, void 0, function* () {
+                let [s, err] = yield this.ParseString(input);
+                console.log('AST:', s);
+                s.run({
+                    exec: (args, stdin, stdout, stderr) => __awaiter(this, void 0, Promise, function* () {
+                        console.log('executed:', args);
+                        stdout && stdout.write('<result of ' + args.join(';') + '>');
+                        return 0;
+                    }),
+                    env: (name) => {
+                        console.log('resolved var:', name);
+                        return 'some_' + name + '_var';
+                    }
+                }, null, null, null);
+            });
+        }
+    }
+    global.Parser = Parser;
+})(window);
 ;
 (function (global) {
-    return __awaiter(this, void 0, Promise, function* () {
+    return __awaiter(this, void 0, void 0, function* () {
         'use strong';
         // "imports"
         let vec2 = global.vec2;
@@ -25,12 +1198,16 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
         let ReadWriter = global.ReadWriter;
         let Parser = global.Parser;
         let FileStream = global.FileStream;
+        let BashError = global.BashError;
         // TODO: isatty?
         const CODE_STRING = 0;
         const EOF = -1;
         const CODE_KEYBOARD = -2;
         let lastPaste = '';
-        let dbg;
+        let dbgWait = [];
+        let dbg = (...args) => {
+            dbgWait.push(args);
+        };
         let setPrimary;
         let canvas = document.createElement('canvas');
         let ctx = canvas.getContext('2d');
@@ -516,7 +1693,7 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
                 while (true) {
                     node = node.next;
                     if (node === null) {
-                        return;
+                        break;
                     }
                     // recycle nodes because why not?
                     // never operates on start node, which is not used to store data
@@ -1067,7 +2244,6 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
                 // if (rotated) {
                 // mat3.rotate(ship.transform, ship.transform, -mat3.angle(ship.transform))
                 // mat3.rotate(ship.transform, ship.transform, ma)
-                // console.log('what')
                 // }
                 // mat3.rotate(ship.transform, ship.transform, ma-mat3.angle(ship.transform))
                 // mat3.rotateTo(ship.transform, ship.transform, ma)
@@ -1948,7 +3124,7 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
                 });
             }
             readKey() {
-                return __awaiter(this, void 0, Promise, function* () {
+                return __awaiter(this, void 0, void 0, function* () {
                     if (this.keys.length > 0) {
                         return this.keys.pop();
                     }
@@ -2050,6 +3226,9 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
                 return null;
             }
             path = path.substring(0, path.lastIndexOf('/'));
+            if (path === '') {
+                path = '/';
+            }
             return files.has(path) ? files.get(path) : null;
         };
         let getObj = function (path) {
@@ -2061,6 +3240,7 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
             }
             return getFile(path);
         };
+        global.getObj = getObj;
         files = new Map();
         let serializeDir;
         let dirOrFile = function (obj) {
@@ -2108,11 +3288,11 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
                 odir = files.get(path);
             }
             for (let key of dir.contents.keys()) {
+                if (exists) {
+                    odir.contents.set(key, dir.contents.get(key));
+                }
                 if (isDir(dir.contents.get(key))) {
                     addDirToIndex((path !== '/' ? path + '/' : path) + key, dir.contents.get(key));
-                }
-                else if (exists) {
-                    odir.contents.set(key, dir.contents.get(key));
                 }
             }
         };
@@ -2123,6 +3303,7 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
             }
             catch (e) {
                 console.log('arenash data was corrupted; set to arenash-bak');
+                dbg('arenash data was corrupted; made backup');
                 console.log(e);
                 localStorage.setItem('arenash-bak', stored);
                 localStorage.removeItem('arenash');
@@ -2161,8 +3342,9 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, Promi
         let makeShell;
         let versionNum = '0.0';
         let versionFile = getFile('/etc/version');
+        console.log(versionFile);
         if (!versionFile) {
-            console.log('loading defaults');
+            dbg('loading defaults');
             addDirToIndex('/', {
                 contents: map({
                     'home': {
@@ -2187,7 +3369,7 @@ alias dir='ls'
             });
         }
         if (!versionFile || versionFile.data !== versionNum) {
-            console.log('version change detected; loading config for version');
+            dbg('version change detected; loading config for version');
             addDirToIndex('/', {
                 contents: map({
                     'etc': {
@@ -2289,6 +3471,18 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                                 return 0;
                             }
                         },
+                        'true': {
+                            mode: 0b001,
+                            exec: function (args, stdin, stdout, stderr, wd, env) {
+                                return 0;
+                            }
+                        },
+                        'false': {
+                            mode: 0b001,
+                            exec: function (args, stdin, stdout, stderr, wd, env) {
+                                return 1;
+                            }
+                        },
                         'env': {
                             mode: 0b001,
                             exec: function (args, stdin, stdout, stderr, wd, env) {
@@ -2341,7 +3535,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                         'teststdin': {
                             mode: 0b001,
                             exec: function (args, stdin, stdout, stderr, wd, env) {
-                                return __awaiter(this, void 0, Promise, function* () {
+                                return __awaiter(this, void 0, void 0, function* () {
                                     while (true) {
                                         let [s, err] = yield stdin.read();
                                         console.log('teststdin', s, err);
@@ -2350,7 +3544,6 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                                         }
                                         stdout.write(s);
                                     }
-                                    return 0;
                                 });
                             }
                         },
@@ -2364,7 +3557,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                         'aosh': {
                             mode: 0b001,
                             exec: function (args, stdin, stdout, stderr, wd, env) {
-                                return __awaiter(this, void 0, Promise, function* () {
+                                return __awaiter(this, void 0, void 0, function* () {
                                     if (args.length === 1) {
                                         yield makeShell(dbgStdin, stdout, stderr, wd, new Environment(env), true, false, false);
                                         return;
@@ -2543,7 +3736,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                         'cat': {
                             mode: 0b001,
                             exec: function (args, stdin, stdout, stderr, wd, env) {
-                                return __awaiter(this, void 0, Promise, function* () {
+                                return __awaiter(this, void 0, void 0, function* () {
                                     if (args.length === 1) {
                                         // TODO: switch process to cat for input or have some kind of input hook
                                         pushProg({
@@ -2619,7 +3812,6 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                                         }
                                         stdout.write(file.data);
                                     }
-                                    console.log('exited cat');
                                     return 0;
                                 });
                             }
@@ -2631,7 +3823,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                         'nano': {
                             mode: 0b001,
                             exec: function (args, stdin, stdout, stderr, wd, env) {
-                                return __awaiter(this, void 0, Promise, function* () {
+                                return __awaiter(this, void 0, void 0, function* () {
                                     let display = [];
                                     let orig = [''];
                                     let buffer = [''];
@@ -2878,7 +4070,6 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                                                 if (orig.length === buffer.length && orig.filter(function (e, i) { return e !== buffer[i]; }).length === 0) {
                                                     exit = true;
                                                     prompt = null;
-                                                    console.log('wut');
                                                     return;
                                                 }
                                                 display[display.length - 3] = 'Save modified buffer (ANSWERING "No" WILL DESTROY CHANGES) ? ';
@@ -3077,7 +4268,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                 }
             })
         });
-        makeShell = (stdin, stdout, stderr, wd, environment, interactive, login, primary) => __awaiter(this, void 0, Promise, function* () {
+        makeShell = (stdin, stdout, stderr, wd, environment, interactive, login, primary) => __awaiter(this, void 0, void 0, function* () {
             let that;
             let shellArgs = ['-'];
             let typed = '';
@@ -3103,7 +4294,6 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
             let getFileStream = (filename) => {
                 let path = resolvePath(filename, wd, environment);
                 let file = getObj(path);
-                console.log('file stream made', filename);
                 if (file === null) {
                     let parent = getDirOf(path);
                     if (parent === null) {
@@ -3117,7 +4307,6 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                 }
                 return new FileStream(filename, file.data, (content) => {
                     file.data = content;
-                    console.log('updated file', filename, file.data);
                 });
             };
             let looping = true;
@@ -3127,12 +4316,10 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
             makeRun = (execArgs, interactive) => {
                 return {
                     exec: (args, stdin, stdout, stderr) => {
-                        return runCommand(args, stdin, stdout, stderr, execArgs, interactive).then((v) => console.log('resolved from makerun', v));
+                        return runCommand(args, stdin, stdout, stderr, execArgs, interactive);
                     },
                     env: (name) => {
-                        console.log(execArgs, '"' + name + '"');
                         if (name.length === 1 && name >= '0' && name <= '9') {
-                            console.log('getting from execArgs');
                             return execArgs[name];
                         }
                         if (name === '-' && interactive) {
@@ -3142,17 +4329,17 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                     }
                 };
             };
-            execute = (script, stdin, stdout, stderr, execArgs, interactive) => __awaiter(this, void 0, Promise, function* () {
+            execute = (script, stdin, stdout, stderr, execArgs, interactive) => __awaiter(this, void 0, void 0, function* () {
                 let [s, err] = yield Parser.ParseString(script);
                 s.getFile = getFileStream;
                 if (interactive) {
                     // TODO: switch to PS1 environment variable
                     stdout.write(that.prompt + script + '\n');
                 }
-                let val = s.run(makeRun(execArgs, interactive), stdin, stdout, stderr);
-                console.log('from s.run', val);
-                val.then((v) => console.log('resolved from s.run', v));
-                return yield val;
+                if (err !== null) {
+                    stderr.write('Error parsing line: ' + BashError[err] + '\n');
+                }
+                return yield s.run(makeRun(execArgs, interactive), stdin, stdout, stderr);
             });
             let exit = () => {
                 if (interactive) {
@@ -3198,11 +4385,9 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                         // if ((file.mode & 0b001) !== 0) {
                         if (file.hasOwnProperty('exec')) {
                             let status = file.exec(args, stdin, stdout, stderr, wd, environment);
-                            console.log('arghhhhhh 1');
                             if (status instanceof Promise) {
                                 return yield status;
                             }
-                            console.log('did not await');
                             return status;
                         }
                         else {
@@ -3213,7 +4398,9 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                     return 0;
                 }
                 if (aliases.has(args[0])) {
-                    Array.prototype.splice.apply(args, [0, 1].concat(aliases.get(args[0])));
+                    let line = aliases.get(args[0]) + (args.length === 1 ? '' : ' \'' + args.slice(1).join('\' \'') + '\'');
+                    console.log('got alias', line, args, args.slice(1).join('\' \''));
+                    return yield execute(line, stdin, stdout, stderr, execArgs, interactive);
                 }
                 // builtin
                 if (args[0] === 'cd' || args[0] === 'pushd') {
@@ -3277,7 +4464,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                 else if (args[0] === 'alias') {
                     if (args.length === 1) {
                         for (let key of aliases.keys()) {
-                            stdout.write('alias ' + key + '=\'' + aliases.get(key).join(' ') + '\'\n');
+                            stdout.write('alias ' + key + '=\'' + aliases.get(key).replace('\'', '\'\\\'\'') + '\'\n');
                         }
                         return 0;
                     }
@@ -3288,10 +4475,10 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                                 stderr.write('-: alias: ' + args[arg] + ': not found\n');
                                 continue;
                             }
-                            stdout.write('alias ' + args[arg] + '=\'' + aliases.get(args[arg]).join(' ') + '\'\n');
+                            stdout.write('alias ' + args[arg] + '=\'' + aliases.get(args[arg]).replace('\'', '\'\\\'\'') + '\'\n');
                             continue;
                         }
-                        aliases.set(args[arg].substring(0, i), getArgs(args[arg].substring(i + 1)));
+                        aliases.set(args[arg].substring(0, i), args[arg].substring(i + 1));
                         continue;
                     }
                     return 0;
@@ -3317,14 +4504,10 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                         if ((file.mode & 0b001) !== 0) {
                             if (file.hasOwnProperty('exec')) {
                                 let status = file.exec(args, stdin, stdout, stderr, wd, environment);
-                                console.log('argghhhhhhh 2');
                                 if (status instanceof Promise) {
-                                    console.log('awaiting...');
                                     let val = yield status;
-                                    console.log('done waitinggggg');
                                     return val;
                                 }
-                                console.log('did not await');
                                 return status;
                             }
                             else {
@@ -3613,8 +4796,6 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                         typed = escaped.substring(0, wordStart + 1) + best + typed.substring(cursorPos);
                         cursorPos = wordStart + 1 + best.length;
                     }
-                    // typed = escaped.substring(0, wordStart + 1) + arg + typed.substring(cursorPos)
-                    // console.log(escaped, filtered, arg)
                 }
             });
             // controlKeys.set('V', controlKeys.get('v'))
@@ -3702,7 +4883,6 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                         }
                         else {
                             yield execute(typed, stdin, stdout, stderr, shellArgs, true);
-                            console.log('exec finished', typed);
                         }
                         typed = '';
                     }
@@ -3729,7 +4909,6 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                 return that;
             }
         });
-        let dbgWait = [];
         let realdbg = (...args) => {
             let str = '';
             for (let i = 0; i < args.length; i++) {
@@ -3759,14 +4938,11 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                 dbg(...dbgWait[i]);
             }
         };
-        dbg = (...args) => {
-            dbgWait.push(args);
-        };
         global.dbg = dbg;
         global.dbgTimes = dbgTimes;
         let dbgStdout = new ReadWriter();
         global.dbgStdout = dbgStdout;
-        (() => __awaiter(this, void 0, Promise, function* () {
+        (() => __awaiter(this, void 0, void 0, function* () {
             let lastNewline = true;
             while (true) {
                 let [data, err] = yield dbgStdout.read();

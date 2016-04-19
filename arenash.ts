@@ -10,6 +10,7 @@
   let ReadWriter = global.ReadWriter
   let Parser = global.Parser
   let FileStream = global.FileStream
+  let BashError = global.BashError
 
   // TODO: isatty?
   const CODE_STRING = 0
@@ -17,7 +18,10 @@
   const CODE_KEYBOARD = -2
 
   let lastPaste = ''
-  let dbg
+  let dbgWait = []
+  let dbg = (...args) => {
+    dbgWait.push(args)
+  }
   let setPrimary
   let canvas = document.createElement('canvas')
   let ctx = canvas.getContext('2d')
@@ -513,7 +517,7 @@
       while (true) {
         node = node.next
         if (node === null) {
-          return
+          break
         }
         // recycle nodes because why not?
         // never operates on start node, which is not used to store data
@@ -1095,7 +1099,6 @@
       // if (rotated) {
       // mat3.rotate(ship.transform, ship.transform, -mat3.angle(ship.transform))
       // mat3.rotate(ship.transform, ship.transform, ma)
-      // console.log('what')
       // }
       // mat3.rotate(ship.transform, ship.transform, ma-mat3.angle(ship.transform))
       // mat3.rotateTo(ship.transform, ship.transform, ma)
@@ -2120,6 +2123,9 @@
       return null
     }
     path = path.substring(0, path.lastIndexOf('/'))
+    if (path === '') {
+      path = '/'
+    }
     return files.has(path) ? files.get(path) : null
   }
   let getObj = function (path) {
@@ -2131,6 +2137,7 @@
     }
     return getFile(path)
   }
+  global.getObj = getObj
   files = new Map()
   let serializeDir
   let dirOrFile = function (obj) {
@@ -2175,10 +2182,11 @@
       odir = files.get(path)
     }
     for (let key of dir.contents.keys()) {
+      if (exists) {
+        odir.contents.set(key, dir.contents.get(key))
+      }
       if (isDir(dir.contents.get(key))) {
         addDirToIndex((path !== '/' ? path + '/' : path) + key, dir.contents.get(key))
-      } else if (exists) {
-        odir.contents.set(key, dir.contents.get(key))
       }
     }
   }
@@ -2188,6 +2196,7 @@
       addDirToIndex('/', deserializeDir(JSON.parse(stored)))
     } catch (e) {
       console.log('arenash data was corrupted; set to arenash-bak')
+      dbg('arenash data was corrupted; made backup')
       console.log(e)
       localStorage.setItem('arenash-bak', stored)
       localStorage.removeItem('arenash')
@@ -2226,8 +2235,9 @@
   let makeShell
   let versionNum = '0.0'
   let versionFile = getFile('/etc/version')
+  console.log(versionFile)
   if (!versionFile) {
-    console.log('loading defaults')
+    dbg('loading defaults')
     addDirToIndex('/', {
       contents: map({
         'home': {
@@ -2254,7 +2264,7 @@ alias dir='ls'
     })
   }
   if (!versionFile || versionFile.data !== versionNum) {
-    console.log('version change detected; loading config for version')
+    dbg('version change detected; loading config for version')
     addDirToIndex('/', {
       contents: map({
         'etc': {
@@ -2361,6 +2371,18 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
               return 0
             }
           },
+          'true': {
+            mode: 0b001,
+            exec: function (args, stdin, stdout, stderr, wd, env) {
+              return 0
+            }
+          },
+          'false': {
+            mode: 0b001,
+            exec: function (args, stdin, stdout, stderr, wd, env) {
+              return 1
+            }
+          },
           'env': {
             mode: 0b001,
             exec: function (args, stdin, stdout, stderr, wd, env) {
@@ -2421,7 +2443,6 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                 }
                 stdout.write(s)
               }
-              return 0
             }
           },
           'echo': {
@@ -2675,7 +2696,6 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                 }
                 stdout.write(file.data)
               }
-              console.log('exited cat')
               return 0
             }
           },
@@ -2920,7 +2940,6 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                     if (orig.length === buffer.length && orig.filter(function (e, i) { return e !== buffer[i] }).length === 0) {
                       exit = true
                       prompt = null
-                      console.log('wut')
                       return
                     }
                     display[display.length - 3] = 'Save modified buffer (ANSWERING "No" WILL DESTROY CHANGES) ? '
@@ -3137,7 +3156,6 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
     let getFileStream = (filename : string) => {
       let path = resolvePath(filename, wd, environment)
       let file = getObj(path)
-      console.log('file stream made', filename)
       if (file === null) {
         let parent = getDirOf(path)
         if (parent === null) {
@@ -3151,7 +3169,6 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
       }
       return new FileStream(filename, file.data, (content : string) => {
         file.data = content
-        console.log('updated file', filename, file.data)
       })
     }
     let looping = true
@@ -3161,12 +3178,10 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
     makeRun = (execArgs, interactive) => {
       return {
         exec: (args : string[], stdin, stdout, stderr) : Promise<number> => {
-          return runCommand(args, stdin, stdout, stderr, execArgs, interactive).then((v) => console.log('resolved from makerun', v))
+          return runCommand(args, stdin, stdout, stderr, execArgs, interactive)
         },
         env: (name : string) : string => {
-          console.log(execArgs, '"' + name + '"')
           if (name.length === 1 && name >= '0' && name <= '9') {
-            console.log('getting from execArgs')
             return execArgs[name]
           }
           if (name === '-' && interactive) {
@@ -3183,10 +3198,10 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
         // TODO: switch to PS1 environment variable
         stdout.write(that.prompt + script + '\n')
       }
-      let val = s.run(makeRun(execArgs, interactive), stdin, stdout, stderr)
-      console.log('from s.run', val)
-      val.then((v) => console.log('resolved from s.run', v))
-      return await val
+      if (err !== null) {
+        stderr.write('Error parsing line: ' + BashError[err] + '\n')
+      }
+      return await s.run(makeRun(execArgs, interactive), stdin, stdout, stderr)
     }
     let exit = () => {
       if (interactive) {
@@ -3230,11 +3245,9 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
           // if ((file.mode & 0b001) !== 0) {
           if (file.hasOwnProperty('exec')) {
             let status = file.exec(args, stdin, stdout, stderr, wd, environment)
-            console.log('arghhhhhh 1')
             if (status instanceof Promise) {
               return await status
             }
-            console.log('did not await')
             return status
           } else {
             // TODO: make new shell here instead of reusing?
@@ -3248,7 +3261,9 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
       }
 
       if (aliases.has(args[0])) {
-        Array.prototype.splice.apply(args, [0, 1].concat(aliases.get(args[0])))
+        let line = aliases.get(args[0]) + (args.length === 1 ? '' : ' \'' + args.slice(1).join('\' \'') + '\'')
+        console.log('got alias', line, args, args.slice(1).join('\' \''))
+        return await execute(line, stdin, stdout, stderr, execArgs, interactive)
       }
 
       // builtin
@@ -3308,7 +3323,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
       } else if (args[0] === 'alias') {
         if (args.length === 1) {
           for (let key of aliases.keys()) {
-            stdout.write('alias ' + key + '=\'' + aliases.get(key).join(' ') + '\'\n')
+            stdout.write('alias ' + key + '=\'' + aliases.get(key).replace('\'', '\'\\\'\'') + '\'\n')
           }
           return 0
         }
@@ -3319,10 +3334,10 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
               stderr.write('-: alias: ' + args[arg] + ': not found\n')
               continue
             }
-            stdout.write('alias ' + args[arg] + '=\'' + aliases.get(args[arg]).join(' ') + '\'\n')
+            stdout.write('alias ' + args[arg] + '=\'' + aliases.get(args[arg]).replace('\'', '\'\\\'\'') + '\'\n')
             continue
           }
-          aliases.set(args[arg].substring(0, i), getArgs(args[arg].substring(i + 1)))
+          aliases.set(args[arg].substring(0, i), args[arg].substring(i + 1))
           continue
         }
         return 0
@@ -3349,14 +3364,10 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
           if ((file.mode & 0b001) !== 0) {
             if (file.hasOwnProperty('exec')) {
               let status = file.exec(args, stdin, stdout, stderr, wd, environment)
-              console.log('argghhhhhhh 2')
               if (status instanceof Promise) {
-                console.log('awaiting...')
                 let val = await status
-                console.log('done waitinggggg')
                 return val
               }
-              console.log('did not await')
               return status
             } else {
               // TODO: make new shell here instead of reusing?
@@ -3636,8 +3647,6 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
           typed = escaped.substring(0, wordStart + 1) + best + typed.substring(cursorPos)
           cursorPos = wordStart + 1 + best.length
         }
-        // typed = escaped.substring(0, wordStart + 1) + arg + typed.substring(cursorPos)
-        // console.log(escaped, filtered, arg)
       }
     })
     // controlKeys.set('V', controlKeys.get('v'))
@@ -3725,7 +3734,6 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
             dbgActive = false
           } else {
             await execute(typed, stdin, stdout, stderr, shellArgs, true)
-            console.log('exec finished', typed)
           }
           typed = ''
         } else if (isPrintable(e.keyCode)) {
@@ -3750,7 +3758,6 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
       return that
     }
   }
-  let dbgWait = []
   let realdbg = (...args) => {
     let str = ''
     for (let i = 0; i < args.length; i++) {
@@ -3776,10 +3783,6 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
     for (let i = 0; i < dbgWait.length; i++) {
       dbg(...dbgWait[i])
     }
-  }
-
-  dbg = (...args) => {
-    dbgWait.push(args)
   }
 
   global.dbg = dbg

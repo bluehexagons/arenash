@@ -1,5 +1,5 @@
 ((global : any): void => {
-  'use strict'
+  'use strong'
   enum Error {
     eof,
     closed,
@@ -241,10 +241,11 @@
       '<<': {
         '<<': TokenKind.ltlt, // TODO https://www.linuxquestions.org/questions/linux-newbie-8/what-does-the-double-less-than-sign-means-in-creating-a-new-file-with-cat-828335/
         // << will cause a special shell command that reads a chunk of data line by line?
+        // actually, just need real ways for programs to read from shell
+        // read line, read character (like now)
         '<<<': TokenKind.ltltlt // TODO: only scan one identifier? (for a lot of these)
       }
     },
-    // note: because I'm lazy and it's easier with current lexer, using own syntax inspired by C shell... bad idea?
     '>': {
       '>': TokenKind.gt,
       '>>': TokenKind.gtgt,
@@ -266,7 +267,7 @@
         }
       }
     },*/
-    // '#': TokenKind.hash,
+    '#': TokenKind.hash,
     '$': {
       '$': TokenKind.dol,
       '$(': TokenKind.sub
@@ -405,7 +406,6 @@
         } else {
           tok = TokenKind.identifier
         }
-        console.log('got "' + c + '"')
       }
       val[0] = {
         kind: tok,
@@ -514,10 +514,7 @@
   class Sequence implements AST {
     kind = NodeKind.sequence
     body : AST[] = []
-    parent : AST
-    constructor(parent : AST) {
-      this.parent = parent
-    }
+    parent : AST = null
     parse(t : Token, lex : Lexer) : [AST, Error] {
       return [this, null]
     }
@@ -531,10 +528,13 @@
       if (this.body.length === 0) {
         return [null, Error.unexpectedToken]
       }
-      return [this.body.pop(), null]
+      let ast = this.body.pop()
+      ast.parent = null
+      return [ast, null]
     }
     push(ast : AST) : Error {
       this.body.push(ast)
+      ast.parent = this
       return null
     }
     async run(host : Host, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
@@ -547,7 +547,7 @@
   }
   class Join implements AST {
     kind = NodeKind.join
-    parent : AST
+    parent : AST = null
     left : AST
     right : AST
     findScript() : Script {
@@ -557,10 +557,11 @@
       }
       return <Script>parent
     }
-    constructor(parent : AST, left : AST, right: AST) {
-      this.parent = parent
+    constructor(left : AST, right: AST) {
       this.left = left
+      this.left.parent = this
       this.right = right
+      this.right.parent = this
     }
     parse(t : Token, lex : Lexer) : [AST, Error] {
       console.log('Join shouldn\'t be parsing')
@@ -579,6 +580,7 @@
         return Error.unexpectedToken
       }
       this.right = ast
+      ast.parent = this
       return null
     }
     async run(host : Host, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
@@ -636,7 +638,6 @@
         return err
       }
       this.content += s
-      console.log('written', this.content, this.changed)
       this.changed && this.changed(this.content)
       return null
     }
@@ -718,6 +719,29 @@
     [TokenKind.gtgt]: true
   }
   
+  class Comment implements AST {
+    kind = NodeKind.whitespace
+    parent : AST = null
+    constructor(parent : AST) {
+      this.parent = parent
+    }
+    parse(t : Token, lex : Lexer) : [AST, Error] {
+      if (t.kind === TokenKind.newline) {
+        return this.parent.parse(t, lex)
+      }
+      return [this, null]
+    }
+    pop() : [AST, Error] {
+      return [null, null]
+    }
+    push(ast : AST) : Error {
+      return null
+    }
+    async run(host : Host, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
+      return 0
+    }
+  }
+  
   class Command extends Sequence {
     joined : boolean = false
     paren : boolean = false
@@ -740,15 +764,15 @@
           if (this.joined) {
             return [null, Error.unexpectedToken]
           }
-          this.body.push(new Ident(this, t.value))
+          this.push(new Ident(t.value))
           return [this, null]
         case TokenKind.lparen:
           if (this.body.length !== 0) {
             return [null, Error.unexpectedToken]
           }
-          command = new ParenCommand(this)
+          command = new ParenCommand()
           this.push(command)
-          let cmd = new Command(command)
+          let cmd = new Command()
           command.push(cmd)
           return [cmd, null]
         case TokenKind.rparen:
@@ -766,55 +790,57 @@
           return [parent, null]
         case TokenKind.whitespace:
           if (this.body.length > 0 && (this.last()[0].kind & (NodeKind.ident | NodeKind.split)) !== 0) {
-            this.body.push(new Whitespace(this, t.value))
+            this.push(new Whitespace(t.value))
           }
           return [this, null]
         case TokenKind.dol:
-          let v = new Variable(this)
-          this.body.push(v)
+          let v = new Variable()
+          this.push(v)
           return [v, null]
         case TokenKind.sub:
-          sub = new Sub(this)
-          this.body.push(sub)
-          command = new Command(sub)
+          sub = new Sub()
+          this.push(sub)
+          command = new Command()
           sub.push(command)
           return [command, null]
         case TokenKind.backtick:
           parent = this.parent
           while (parent !== null && !(parent instanceof Sub)) {
-            console.log(parent)
             parent = parent.parent
           }
           if (parent !== null) {
             return [parent.parent, null]
           }
           
-          sub = new Sub(this)
-          this.body.push(sub)
-          command = new Command(sub)
+          sub = new Sub()
+          this.push(sub)
+          command = new Command()
           sub.push(command)
           return [command, null]
         case TokenKind.quot:
-          let q = new Quote(this)
+          let q = new Quote()
           this.push(q)
           lex.scanOverride = Scanner.test.notQuot
           return [q, null]
         case TokenKind.dblquot:
-          let dq = new DblQuote(this)
+          let dq = new DblQuote()
           this.push(dq)
           return [dq, null]
+        case TokenKind.hash:
+          return [new Comment(this), null]
       }
       if (!this.joined && this.body.length === 0) {
         return [null, Error.unexpectedToken]
       }
       if (joinTokens.hasOwnProperty(t.kind)) {
-        let [_, err] = this.parent.pop()
+        let parent = this.parent
+        let [_, err] = parent.pop()
         if (err !== null) {
           return [null, err]
         }
-        command = (joinFile.hasOwnProperty(t.kind) ? new NotCommand(this) : new Command(this))
-        join = new joinTokens[t.kind](this.parent, this, command)
-        this.parent.push(join)
+        command = (joinFile.hasOwnProperty(t.kind) ? new NotCommand() : new Command())
+        join = new joinTokens[t.kind](this, command)
+        parent.push(join)
         return [command, null]
       }
       return [this, Error.unknownToken]
@@ -860,12 +886,12 @@
         args.push(arg)
       }
       if (args.length > 0) {
-        console.log('Command resolved:', args, err ? Error[err] : '')
+        // console.log('Command resolved:', args, err ? Error[err] : '')
         let promise = host.exec(args, stdin, stdout, stderr)
-        promise.then((v) => console.log('finished in exec', v))
+        // promise.then((v) => console.log('finished in exec', v))
         promise.catch((v) => console.log('caught in exec', v))
         status = await promise
-        console.log('done awaiting in bashast', promise, status)
+        // console.log('done awaiting in bashast', promise, status)
       }
       return status
     }
@@ -886,30 +912,29 @@
     }
   }
   class ParenCommand extends NotCommand {
-    constructor(parent : AST) {
-      super(parent)
+    constructor() {
+      super()
       this.paren = true
     }
   }
   class Script extends Command {
     getFile = (filename : string) : File => { return new File(filename) }
     constructor() {
-      super(null)
+      super()
     }
     parse(t : Token, lex : Lexer) : [AST, Error] {
       if (t.kind === TokenKind.whitespace) {
         return [this, null]
       }
-      let command : AST = new Command(this)
-      this.body.push(command)
+      let command : AST = new Command()
+      this.push(command)
       let err : Error
       [command, err] = command.parse(t, lex)
       return [command, err]
     }
     async run(host : Host, stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> {
-      console.log('Script run')
       for (let ast of this.body) {
-        console.log('ran from script: ', await ast.run(host, stdin, stdout, stderr))
+        await ast.run(host, stdin, stdout, stderr)
       }
       return 0
     }
@@ -917,10 +942,9 @@
   global.Script = Script
   class Ident implements AST {
     kind = NodeKind.ident
-    parent : AST
+    parent : AST = null
     text : string
-    constructor(parent : AST, text : string) {
-      this.parent = parent
+    constructor(text : string) {
       this.text = text
     }
     // these methods should probably never be called on an Ident.. I think?
@@ -944,15 +968,15 @@
   }
   class Whitespace extends Ident {
     kind = NodeKind.whitespace
-    constructor(parent : AST, text : string) {
-      super(parent, text)
+    constructor(text : string) {
+      super(text)
     }
   }
   class Quote extends Ident {
     kind = NodeKind.ident
     joined = false
-    constructor(parent : AST) {
-      super(parent, '')
+    constructor() {
+      super('')
     }
     parse(t : Token, lex : Lexer) : [AST, Error] {
       this.text = t.value
@@ -969,34 +993,33 @@
         case TokenKind.dblquot:
           return [this.parent, null]
         case TokenKind.dol:
-          let v = new Variable(this)
-          this.body.push(v)
+          let v = new Variable()
+          this.push(v)
           return [v, null]
         case TokenKind.sub:
-          sub = new Sub(this)
+          sub = new Sub()
           sub.kind = NodeKind.ident
-          this.body.push(sub)
-          command = new Command(sub)
+          this.push(sub)
+          command = new Command()
           sub.push(command)
           return [command, null]
         case TokenKind.backtick:
           let parent = this.parent
           while (parent !== null && !(parent instanceof Sub)) {
-            console.log(parent)
             parent = parent.parent
           }
           if (parent !== null) {
             return [parent.parent, null]
           }
           
-          sub = new Sub(this)
+          sub = new Sub()
           sub.kind = NodeKind.ident
-          this.body.push(sub)
-          command = new Command(sub)
+          this.push(sub)
+          command = new Command()
           sub.push(command)
           return [command, null]
         default:
-          this.push(new Ident(this, t.value))
+          this.push(new Ident(t.value))
           return [this, null]
       }
     }
@@ -1010,15 +1033,40 @@
   }
   class Variable implements AST {
     kind = NodeKind.split
-    parent : AST
+    parent : AST = null
     ident = ''
-    constructor(parent : AST) {
-      this.parent = parent
+    constructor() {
     }
     parse(t : Token, lex : Lexer) : [AST, Error] {
       if (t.kind === TokenKind.identifier) {
         this.ident += t.value
+        let tested = /^[0-9a-zA-Z_]+/.exec(this.ident)
+        if (tested === null) {
+          return this.parent.parse({
+            kind: TokenKind.identifier,
+            value: '$' + t.value
+          }, lex)
+        }
+        if (tested[0].length < this.ident.length) {
+          let ident = this.ident.substring(tested[0].length)
+          this.ident = tested[0]
+          return this.parent.parse({
+            kind: TokenKind.identifier,
+            value: ident
+          }, lex)
+        }
         return [this, null]
+      }
+      if (this.ident === '') {
+        this.parent.pop()
+        let [ast, err] = this.parent.parse({
+          kind: TokenKind.identifier,
+          value: '$'
+        }, lex)
+        if (err !== null) {
+          return [ast, err]
+        }
+        return ast.parse(t, lex)
       }
       return this.parent.parse(t, lex)
     }
@@ -1071,6 +1119,11 @@
         console.log(ctx, 'wrong eof')
         err = Error.unexpectedEof
       }*/
+      console.log(ctx)
+      if (err === Error.eof) {
+        // EOF is expected here
+        err = null
+      }
       return <[Script, Error]>[script, err]
     }
     static async Parse(input : Reader, lex : Lexer) : Promise<[Script, Error]> {
@@ -1092,7 +1145,7 @@
     }
     static async debug(input : string) {
       let [s, err] = await this.ParseString(input)
-      console.log(s, Error[err])
+      console.log('AST:', s)
       s.run({
         exec: async (args : string[], stdin : Reader, stdout : Writer, stderr : Writer) : Promise<number> => {
           console.log('executed:', args)

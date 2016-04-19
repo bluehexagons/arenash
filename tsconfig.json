@@ -1,6 +1,5 @@
 {
     "compilerOptions": {
-        "module": "es2015",
         "noImplicitAny": false,
         "removeComments": false,
         "preserveConstEnums": true,
@@ -10,6 +9,7 @@
         "target": "es2015"
     },
     "files": [
+        "bash.ts",
         "arenash.ts"
     ]
 }
