@@ -35,11 +35,6 @@
     let keys = Object.keys(o)
     let m = new Map()
     for (let key of keys) {
-      // if (!isNaN(key) && parseFloat(key) === parseInt(key, 10)) {
-      //   m.set(parseInt(key, 10), o[key])
-      // } else {
-      //   m.set(key, o[key])
-      // }
       m.set(key, o[key])
     }
     return m
@@ -562,144 +557,13 @@
       return array
     }
   }
-  /* class SortingList {
-    constructor () {
-      let links = []
-      let start = { next: null }
-      let iter = start
-      let toArray = []
-      this.length = 0
-      this.push = function (data) {
-        let node
-        let at = start
-        if (links.length > 0) {
-          node = links[links.length - 1]
-          node.data = data
-          links.length--
-        } else {
-          node = { next: null, data: data }
-        }
-        do {
-          if (at.next === null || at.next.data > data) {
-            node.next = at.next
-            at.next = node
-            this.length++
-            break
-          } else if (at.next.data === data) {
-            // for our purposes, don't allow duplicates
-            break
-          }
-          at = at.next
-        } while (true)
-      }
-      this.clear = function () {
-        let node = start
-        while (true) {
-          node = node.next
-          if (node === null) {
-            break
-          }
-          // recycle nodes because why not?
-          // never operates on start node, which is not used to store data
-          links.push(node)
-        }
-        start.next = null
-        this.length = 0
-      }
-      this.clearNext = function () {
-        let node = iter.next
-        if (node !== null) {
-          iter = node
-          links.push(node)
-          return node.data
-        } else {
-          iter = start
-          start.next = null
-          this.length = 0
-          return node
-        }
-        return node && node.data
-      }
-      this.next = function () {
-        let node = iter.next
-        if (node !== null) {
-          iter = node
-          return node.data
-        } else {
-          iter = start
-          return node
-        }
-      }
-      this.toArray = function () {
-        let node = start
-        toArray.length = 0
-        while (true) {
-          node = node.next
-          if (node === null) {
-            break
-          }
-          toArray.push(node.data)
-        }
-        return toArray
-      }
-      this.start = start
-    }
-  } */
   let now = Date.now()
-  // entities = [],
   let entities = new LinkedList()
   let bullets = new LinkedList()
   let particles = new LinkedList()
   let spawners = new LinkedList()
   let colliders = new LinkedList()
   let removed = {}
-  // let scheduledForRemoval = new SortingList()
-  /* let scheduleRemoval = function (entity) {
-    let i, l = entities.length, index
-    for (i = 0; i < l; i++) {
-      if (entities[i] === entity) {
-        index = i
-        removed[index] = true
-        scheduledForRemoval.push(index)
-        break
-      }
-    }
-  } */
-  /* let entityGarbageThreshold = 128
-  let garbageCollectTime = 1000
-  let collecting = false
-  let nextCollection = now + garbageCollectTime
-  let collectGarbageEntities = function () {
-    let index
-    let nindex
-    let ct = 1
-    index = scheduledForRemoval.clearNext()
-    delete removed[index]
-    nindex = scheduledForRemoval.clearNext()
-    while (index < entities.length - ct) {
-      if (index + ct === nindex) {
-        delete removed[nindex]
-        ct++
-        nindex = scheduledForRemoval.clearNext()
-      } else {
-        entities[index] = entities[index + ct]
-        index++
-      }
-    }
-    entities.length = index
-  } */
-  /* test:
-  todo: replace with doubly linked list because this system is stupidly overcomplicated
-  entities.push(9);entities.push(3);entities.push(999);entities.push(1);entities.push(40);entities.push(1000);entities.push(9000)
-  scheduleRemoval(40);scheduleRemoval(9);scheduleRemoval(1000)
-  console.log(entities)
-  console.log(removed)
-  console.log(scheduledForRemoval.toArray())
-  collectGarbageEntities()
-  console.log('--- collected ---')
-  console.log('result should be: ', [3, 999, 1, 9000], {}, [])
-  console.log(entities);console.log(removed);console.log(scheduledForRemoval.toArray())
-  */
   let hand = []
   let discarded = []
   let ship = null
