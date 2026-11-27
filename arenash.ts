@@ -1,13 +1,9 @@
 import { mat3, mat4, vec2, vec3 } from 'gl-matrix'
-import { BashError, FileStream, Parser, ReadWriter } from './bash'
+import { BashError, FileStream, Lexer, Parser, ReadWriter, Scanner, Script } from './bash'
+
+Object.assign(window, { BashError, ReadWriter, Scanner, Lexer, FileStream, Script, Parser })
 
 ;(function () {
-  // TODO: isatty?
-  const CODE_STRING = 0
-  const EOF = -1
-  const CODE_KEYBOARD = -2
-
-  let lastPaste = ''
   let dbgWait = []
   let dbg = (...args) => {
     dbgWait.push(args)
@@ -924,6 +920,7 @@ import { BashError, FileStream, Parser, ReadWriter } from './bash'
       pressed.set(key, false)
       released.set(key, false)
     }
+    needsReset.length = 0
   }
   let segIntersection2 = (function () {
     let b = vec2.create()
@@ -1249,7 +1246,7 @@ import { BashError, FileStream, Parser, ReadWriter } from './bash'
       }
     }
     setFacing(facing) {
-      if (this.facing[0] !== facing[0] && this.facing[1] !== facing[1]) {
+      if (this.facing[0] !== facing[0] || this.facing[1] !== facing[1]) {
         this.stale = true
         // this.rotation = rotation
         this.facing[0] = facing[0]
@@ -2426,31 +2423,20 @@ import { BashError, FileStream, Parser, ReadWriter } from './bash'
     dbgInputStack.push(callback)
   } */
   class KeyboardBuffer extends ReadWriter {
-    keys = []
-    keyBuf = []
-    keyResume = []
-    waitKey() {
+    private keys: KeyboardEvent[] = []
+    private readers: ((key: KeyboardEvent) => void)[] = []
+
+    async readKey(): Promise<KeyboardEvent> {
+      if (this.keys.length > 0) return this.keys.shift()
       return new Promise((resolve) => {
-        this.keyResume.push(resolve)
+        this.readers.push(resolve)
       })
     }
-    async readKey() {
-      if (this.keys.length > 0) {
-        return this.keys.pop()
-      }
-      await this.waitKey()
-      this.buf.length = 0
-      return [this.keys.pop(), null]
-    }
-    writeKey(e) {
-      this.keys.push(e)
-      if (this.keyResume.length > 0) {
-        this.keyResume.pop()(null)
-      }
-    }
-    read() {
-      this.keys.length = 0
-      return super.read()
+
+    writeKey(key: KeyboardEvent) {
+      const reader = this.readers.shift()
+      if (reader) reader(key)
+      else this.keys.push(key)
     }
   }
   let dbgStdin = new KeyboardBuffer()
@@ -2501,7 +2487,7 @@ import { BashError, FileStream, Parser, ReadWriter } from './bash'
     if (path === '') {
       return null
     }
-    let dirName = path.substring(0, path.lastIndexOf('/'))
+    let dirName = path.substring(0, path.lastIndexOf('/')) || '/'
     let fileName = path.substring(path.lastIndexOf('/') + 1)
     if (path[0] !== '/' || !files.has(dirName)) {
       // must always be an absolute path
@@ -3049,34 +3035,27 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
             mode: 0b001,
             exec: async function (args, stdin, stdout, stderr, wd, env) {
               if (args.length === 1) {
-                // TODO: switch process to cat for input or have some kind of input hook
+                if (stdin !== dbgStdin) {
+                  while (true) {
+                    const [text, error] = await stdin.read()
+                    if (error !== null) return error === BashError.eof ? 0 : 1
+                    stdout.write(text)
+                  }
+                }
+
+                let typed = ''
                 pushProg({
                   prompt: '',
                   showPrompt: true,
+                  paste(text: string) {
+                    typed += text
+                    dbgPrompt = typed
+                    cursorPos = typed.length
+                    stale = true
+                  },
                 })
-                let typed = ''
                 while (true) {
-                  let [e, err] = await Promise.race([dbgStdin.read(), dbgStdin.readKey()])
-                  // let [e, err] = await dbgStdin.read()
-                  if (err !== null) {
-                    return 0
-                  }
-                  let code = CODE_KEYBOARD
-                  if (typeof e === 'string') {
-                    code = CODE_STRING
-                  }
-                  if (err !== null) {
-                    code = EOF
-                  }
-                  if (code === CODE_STRING) {
-                    typed += e
-                    continue
-                  }
-                  if (code === EOF) {
-                    stdout.write(typed + e + '\n')
-                    typed = ''
-                    return 0
-                  }
+                  const e = await dbgStdin.readKey()
                   if (e.ctrlKey && e.key === 'd') {
                     if (typed !== '') {
                       stdout.write(typed + '\n')
@@ -3526,7 +3505,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                 buffer: display,
               })
               while (true) {
-                let [e] = await dbgStdin.readKey()
+                let e = await dbgStdin.readKey()
                 if (prompt !== null) {
                   prompt(e)
                   if (exit) {
@@ -3611,19 +3590,19 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
     let lastdir = wd
     let functions = new Map()
     let aliases = new Map()
-    let getFileStream = (filename: string) => {
-      let path = resolvePath(filename, wd, environment)
-      let file = getObj(path)
-      if (file === null) {
-        let parent = getDirOf(path)
-        if (parent === null) {
-          stderr.write('write to file: parent: No such file or directory\n')
+    let getFileStream = (filename: string, mode: 'read' | 'write'): FileStream | null => {
+      const path = resolvePath(filename, wd, environment)
+      let file = getFile(path)
+      if (file === null && mode === 'write') {
+        const parent = getDirOf(path)
+        if (parent !== null && !parent.contents.has(getFilename(path))) {
+          file = { mode: 0b110, data: '' }
+          parent.contents.set(getFilename(path), file)
         }
-        file = {
-          mode: 0b110,
-          data: '',
-        }
-        parent.contents.set(getFilename(path), file)
+      }
+      if (file === null || typeof file.data !== 'string') {
+        stderr.write(filename + ': cannot ' + mode + ' file\n')
+        return null
       }
       return new FileStream(filename, file.data, (content: string) => {
         file.data = content
@@ -3658,6 +3637,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
       }
       if (err !== null) {
         stderr.write('Error parsing line: ' + BashError[err] + '\n')
+        return 1
       }
       return await s.run(makeRun(execArgs, interactive), stdin, stdout, stderr)
     }
@@ -4181,7 +4161,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
     if (interactive) {
       pushProg(that)
       while (looping) {
-        let [e] = await dbgStdin.readKey()
+        let e = await dbgStdin.readKey()
         if (!e.ctrlKey) {
           lastCtrl = null
         }
@@ -4463,6 +4443,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
   canvas.addEventListener(
     'mousedown',
     function (e) {
+      if (dbgActive) return
       let name = bindings.get(mouseNames[e.button])
       if (typeof name !== undef && !held.get(name)) {
         pressed.set(name, true)
@@ -4473,12 +4454,11 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
     },
     false,
   )
-  canvas.addEventListener(
+  window.addEventListener(
     'mouseup',
     function (e) {
       let name = bindings.get(mouseNames[e.button])
       if (typeof name !== undef) {
-        pressed.set(name, false)
         held.set(name, false)
         released.set(name, true)
         needsReset.push(name)
@@ -4497,10 +4477,10 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
   window.addEventListener(
     'paste',
     function (e) {
-      // console.log(e.clipboardData)
-      lastPaste = e.clipboardData.getData('text')
-      dbgStdin.write(lastPaste)
-      // dbgInputStack.pop()(lastPaste, 0)
+      if (!dbgActive || !e.clipboardData) return
+      const text = e.clipboardData.getData('text')
+      if (dbgProg?.paste) dbgProg.paste(text)
+      else dbgStdin.write(text)
     },
     false,
   )
@@ -4530,6 +4510,10 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
         return false
       }
       if (name === 'console') {
+        e.preventDefault()
+        if (e.repeat) return
+        held.clear()
+        resetInput()
         dbgActive = true
         lastKeyPress = Date.now()
         return
@@ -4564,6 +4548,11 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
     },
     false,
   )
+
+  window.addEventListener('blur', () => {
+    held.clear()
+    resetInput()
+  })
 
   function resizeCanvas() {
     density = window.devicePixelRatio || 1

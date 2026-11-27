@@ -24,8 +24,8 @@ npm run dev
 ```
 
 Open the loopback URL Vite prints. Run `npm run check` for the TypeScript,
-Oxlint, Oxfmt, and production-build checks. Use `npm run format` to format
-source and project configuration.
+Oxlint, Oxfmt, shell tests, and production-build checks. Use `npm run format`
+to format source and project configuration.
 
 `npm run build` produces a static site in `dist/`. Use `npm run preview` to
 serve that output locally. Run `npm run desktop` to build and open the same

@@ -29,11 +29,9 @@ class ReadWriter implements Reader, Writer {
     })
   }
   async read(): Promise<[string, Error]> {
-    if (this.buf.length === 0) {
-      this.err = await this.wait()
-    }
-    if (this.err !== null && this.buf.length === 0) {
-      return <[string, Error]>['', this.err]
+    while (this.buf.length === 0) {
+      const error = await this.wait()
+      if (error !== null) return ['', error]
     }
 
     let s: [string, Error]
@@ -95,6 +93,7 @@ class ReadWriter implements Reader, Writer {
     if (this.err !== null) {
       return this.err
     }
+    if (s === '') return null
     this.buf.push(s)
     while (this.resume.length > 0 && this.buf.length > 0) {
       this.resume.shift()(null)
@@ -123,6 +122,7 @@ class ReadWriter implements Reader, Writer {
     return null
   }
   reset() {
+    this.at = 0
     this.err = null
     this.buf.length = 0
     while (this.resume.length > 0) {
@@ -577,11 +577,14 @@ class Join implements AST {
 }
 class Pipe extends Join {
   async run(host: Host, stdin: Reader, stdout: Writer, stderr: Writer): Promise<number> {
-    let rw = new ReadWriter()
-    let left = this.left.run(host, stdin, rw, stderr)
-    let right = this.right.run(host, rw, stdout, stderr)
-    let status = await Promise.race([left, right])
-    rw.close()
+    const pipe = new ReadWriter()
+    const left = this.left.run(host, stdin, pipe, stderr).finally(() => {
+      pipe.close()
+    })
+    const right = this.right.run(host, pipe, stdout, stderr).finally(() => {
+      pipe.close()
+    })
+    const [, status] = await Promise.all([left, right])
     return status
   }
 }
@@ -629,6 +632,8 @@ class File extends ReadWriter {
     if (this.err !== null) {
       return this.err
     }
+    this.buf.length = 0
+    this.at = 0
     this.content = ''
     this.changed?.(this.content)
     return null
@@ -643,7 +648,8 @@ class Write extends Join {
     if (err !== null) {
       return -1
     }
-    let file = this.findScript().getFile(s)
+    let file = this.findScript().getFile(s, 'write')
+    if (file === null) return 1
     if (this.clear) {
       err = file.clear()
       if (err !== null) {
@@ -667,7 +673,8 @@ class Read extends Join {
     if (err !== null) {
       return -1
     }
-    let file = this.findScript().getFile(s)
+    let file = this.findScript().getFile(s, 'read')
+    if (file === null) return 1
     file.close()
     status = await this.left.run(host, file, stdout, stderr)
 
@@ -900,7 +907,7 @@ class ParenCommand extends NotCommand {
   }
 }
 class Script extends Command {
-  getFile = (filename: string): File => {
+  getFile = (filename: string, _mode: 'read' | 'write'): File | null => {
     return new File(filename)
   }
   constructor() {
@@ -917,10 +924,11 @@ class Script extends Command {
     return [command, err]
   }
   async run(host: Host, stdin: Reader, stdout: Writer, stderr: Writer): Promise<number> {
-    for (let ast of this.body) {
-      await ast.run(host, stdin, stdout, stderr)
+    let status = 0
+    for (const ast of this.body) {
+      status = await ast.run(host, stdin, stdout, stderr)
     }
-    return 0
+    return status
   }
 }
 class Ident implements AST {
@@ -1109,7 +1117,6 @@ class Parser {
       console.log(ctx, 'wrong eof')
       err = Error.unexpectedEof
     }*/
-    console.log(ctx)
     if (err === Error.eof) {
       // EOF is expected here
       err = null
@@ -1160,13 +1167,4 @@ class Parser {
   }
 }
 
-export { Error as BashError, ReadWriter, File as FileStream, Parser }
-Object.assign(window, {
-  BashError: Error,
-  ReadWriter,
-  Scanner,
-  Lexer,
-  FileStream: File,
-  Script,
-  Parser,
-})
+export { Error as BashError, ReadWriter, Scanner, Lexer, File as FileStream, Script, Parser }

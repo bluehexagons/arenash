@@ -6,7 +6,7 @@
   "ignorePatterns": ["dist/**"],
   "overrides": [
     {
-      "files": ["launch.cjs", "*.config.ts"],
+      "files": ["launch.cjs", "*.config.ts", "tests/**/*.mjs"],
       "env": { "browser": false, "node": true }
     }
   ]
