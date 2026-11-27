@@ -1,0 +1,13 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "env": { "browser": true },
+  "categories": { "correctness": "error" },
+  "rules": { "no-undef": "error" },
+  "ignorePatterns": ["dist/**"],
+  "overrides": [
+    {
+      "files": ["launch.cjs", "*.config.ts"],
+      "env": { "browser": false, "node": true }
+    }
+  ]
+}

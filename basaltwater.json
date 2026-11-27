@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "components": [],
+  "ci": {
+    "install": [{ "argv": ["npm", "ci"] }],
+    "test": [{ "argv": ["npm", "run", "check"] }]
+  }
+}

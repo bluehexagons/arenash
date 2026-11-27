@@ -1,15 +1,12 @@
 {
-    "compilerOptions": {
-        "noImplicitAny": false,
-        "removeComments": false,
-        "preserveConstEnums": true,
-        "out": "./arenash.js",
-        "sourceMap": true,
-        "newLine": "LF",
-        "target": "es2015"
-    },
-    "files": [
-        "bash.ts",
-        "arenash.ts"
-    ]
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "types": ["vite/client"],
+    "noEmit": true,
+    "strict": false
+  },
+  "include": ["*.ts"]
 }
