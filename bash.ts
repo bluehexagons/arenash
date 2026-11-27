@@ -740,6 +740,9 @@ class Command extends Sequence {
     let sub: Sub
     switch (t.kind) {
       case TokenKind.newline:
+        if (hasUnfinishedCommand(this)) {
+          return [null, Error.unexpectedToken]
+        }
         parent = this.parent
         while (parent !== null && !(parent instanceof Script)) {
           parent = parent.parent
@@ -1028,11 +1031,13 @@ class Variable implements AST {
   ident = ''
   constructor() {}
   parse(t: Token, lex: Lexer): [AST, Error] {
+    const parent = this.parent
     if (t.kind === TokenKind.identifier) {
       this.ident += t.value
       let tested = /^[0-9a-zA-Z_]+/.exec(this.ident)
       if (tested === null) {
-        return this.parent.parse(
+        parent.pop()
+        return parent.parse(
           {
             kind: TokenKind.identifier,
             value: '$' + t.value,
@@ -1043,7 +1048,7 @@ class Variable implements AST {
       if (tested[0].length < this.ident.length) {
         let ident = this.ident.substring(tested[0].length)
         this.ident = tested[0]
-        return this.parent.parse(
+        return parent.parse(
           {
             kind: TokenKind.identifier,
             value: ident,
@@ -1054,8 +1059,8 @@ class Variable implements AST {
       return [this, null]
     }
     if (this.ident === '') {
-      this.parent.pop()
-      let [ast, err] = this.parent.parse(
+      parent.pop()
+      let [ast, err] = parent.parse(
         {
           kind: TokenKind.identifier,
           value: '$',
@@ -1067,7 +1072,7 @@ class Variable implements AST {
       }
       return ast.parse(t, lex)
     }
-    return this.parent.parse(t, lex)
+    return parent.parse(t, lex)
   }
   pop(): [AST, Error] {
     return [null, Error.unknownError]
@@ -1076,7 +1081,7 @@ class Variable implements AST {
     return Error.unknownError
   }
   async run(host: Host, stdin: Reader, stdout: Writer, _stderr: Writer): Promise<number> {
-    stdout.write(host.env(this.ident))
+    stdout.write(this.ident === '' ? '$' : host.env(this.ident))
     return 0
   }
 }
@@ -1093,6 +1098,20 @@ class Sub extends NotCommand {
     stdout.write(str[str.length - 1] === '\n' ? str.substring(0, str.length - 1) : str)
     return status
   }
+}
+
+function hasUnfinishedCommand(context: AST): boolean {
+  for (let node = context; node !== null; node = node.parent) {
+    if (
+      node instanceof Quote ||
+      node instanceof DblQuote ||
+      (node instanceof Command && node.paren && !node.joined) ||
+      (node instanceof Command && node.parent instanceof Join && node.body.length === 0)
+    ) {
+      return true
+    }
+  }
+  return false
 }
 
 class Parser {
@@ -1113,13 +1132,8 @@ class Parser {
       }
       ;[ctx, err] = await ctx.parse(tok, this.lexer)
     }
-    /*if (ctx && ctx !== script && ctx.parent.parent !== script && ctx.parent !== script && (err === null || err === Error.eof || err === Error.closed)) {
-      console.log(ctx, 'wrong eof')
-      err = Error.unexpectedEof
-    }*/
     if (err === Error.eof) {
-      // EOF is expected here
-      err = null
+      err = hasUnfinishedCommand(ctx) ? Error.unexpectedEof : null
     }
     return <[Script, Error]>[script, err]
   }

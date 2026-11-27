@@ -73,3 +73,48 @@ test('a failed input redirect reports failure without running the command', asyn
   )
   assert.equal(status, 1)
 })
+
+test('the parser rejects unfinished quotes, groups, and operators', async () => {
+  for (const command of [
+    "echo 'unfinished",
+    'echo "unfinished',
+    'echo "$(echo value',
+    '(echo value',
+    'echo value |',
+    'echo value >',
+    'echo value && # comment',
+  ]) {
+    const [, error] = await Parser.ParseString(command)
+    assert.equal(error, BashError.unexpectedEof, command)
+  }
+
+  const [, error] = await Parser.ParseString('echo value >\necho another line')
+  assert.equal(error, BashError.unexpectedToken)
+})
+
+test('complete quotes, comments, substitutions, and a final dollar sign still parse', async () => {
+  const [script, error] = await Parser.ParseString(
+    `echo "two words" 'quoted' "$(echo nested)" $VALUE $
+# comment
+`,
+  )
+  assert.equal(error, null)
+  const commands = []
+  await script.run(
+    {
+      env: () => 'expanded',
+      async exec(args, _stdin, stdout) {
+        commands.push(args)
+        stdout.write(args.slice(1).join(' ') + '\n')
+        return 0
+      },
+    },
+    new ReadWriter(),
+    new ReadWriter(),
+    new ReadWriter(),
+  )
+  assert.deepEqual(commands, [
+    ['echo', 'nested'],
+    ['echo', 'two words', 'quoted', 'nested', 'expanded', '$'],
+  ])
+})

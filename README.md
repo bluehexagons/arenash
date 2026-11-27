@@ -9,8 +9,8 @@ Electron app profile.
 - Move with `WASD`, aim with the mouse, fire with the left mouse button, and
   reload with `R`.
 - Open the shell with Enter or the backtick key and close it with Escape. Try
-  `ls` or `echo hello`. Use `save` to persist the virtual filesystem and
-  command history.
+  `ls` or `echo hello | cat`. Use `save` to persist the virtual filesystem and
+  command history while keeping the shell open.
 
 ## Development
 

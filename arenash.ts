@@ -3,12 +3,17 @@ import { BashError, FileStream, Lexer, Parser, ReadWriter, Scanner, Script } fro
 
 Object.assign(window, { BashError, ReadWriter, Scanner, Lexer, FileStream, Script, Parser })
 
+interface PrimaryShell {
+  stdout: ReadWriter
+  saveHistory(): void
+}
+
 ;(function () {
   let dbgWait = []
   let dbg = (...args) => {
     dbgWait.push(args)
   }
-  let setPrimary
+  let setPrimary: (shell: PrimaryShell) => void
   let canvas = document.createElement('canvas')
   let ctx = canvas.getContext('2d')
   let mp = vec3.create()
@@ -66,9 +71,9 @@ Object.assign(window, { BashError, ReadWriter, Scanner, Lexer, FileStream, Scrip
   let held = new Map()
   let released = new Map()
   let undef = 'undefined'
-  let framerate = 60
-  let frameMsTime = 1000 / 60
-  let frameTime = 1 / framerate
+  const framerate = 60
+  const frameMsTime = 1000 / framerate
+  const frameTime = 1 / framerate
   let mouseNames = { 0: 'M1', 1: 'M2', 2: 'M3' }
   let needsReset = []
   let collisionMasks = {
@@ -1091,7 +1096,7 @@ Object.assign(window, { BashError, ReadWriter, Scanner, Lexer, FileStream, Scrip
       return array
     }
   }
-  let now = Date.now()
+  let now = 0
   let entities = new LinkedList()
   let bullets = new LinkedList()
   let particles = new LinkedList()
@@ -1445,6 +1450,7 @@ Object.assign(window, { BashError, ReadWriter, Scanner, Lexer, FileStream, Scrip
         if (!this.weapon) {
           this.weapon = weapon
           this.active = this.weapon
+          this.weapons[0] = this.active
           attachWeapon(weapon, this.ship, this.ship.pos, this.ship.mesh.rotation)
           return true
         }
@@ -2079,7 +2085,7 @@ Object.assign(window, { BashError, ReadWriter, Scanner, Lexer, FileStream, Scrip
 
     vec2.subtract(mdiff, mp, ship.pos)
     mdiff[0] = -mdiff[0]
-    vec2.normalize(mn, mdiff) // mn is the mouse normal from the ship
+    if (mdiff[0] !== 0 || mdiff[1] !== 0) vec2.normalize(mn, mdiff)
     /* newMA = Math.atan2(mp[1] - ship.pos[1], mp[0] - ship.pos[0]) - Math.PI * 0.5
     if (newMA !== ma) {
       ma = newMA
@@ -2159,32 +2165,21 @@ Object.assign(window, { BashError, ReadWriter, Scanner, Lexer, FileStream, Scrip
       mat4.invert(icamera, camera)
     }
   })()
-  let startTime = Date.now()
+  let previousFrameTime: number | null = null
+  let accumulatedTime = 0
   let frame = 0
-  let maxCalcTime = (1000 / 15) | 0
-  let frameStart = 0.0
-  // let lastFrameStart = 0.0
-  let gameTick = function () {
-    let f = (((Date.now() - startTime) / 1000) * framerate) | 0
-    for (; frame < f; frame++) {
-      now = frame * frameMsTime
+  function gameTick(timestamp: number) {
+    if (previousFrameTime !== null) {
+      // Keep a suspended tab from simulating every missed frame on return.
+      accumulatedTime += Math.min(timestamp - previousFrameTime, 100)
+    }
+    previousFrameTime = timestamp
+    while (accumulatedTime >= frameMsTime) {
+      accumulatedTime -= frameMsTime
+      now = frame++ * frameMsTime
       activeTick()
       resetInput()
-      if (performance.now() - frameStart > maxCalcTime) {
-        startTime = startTime + (f - frame) * frameMsTime
-        break
-      }
     }
-    /* if (scheduledForRemoval.length !== 0) {
-      if (!collecting) {
-        collecting = true
-        nextCollection = now + garbageCollectTime
-      } else if (now > nextCollection || scheduledForRemoval.length > entityGarbageThreshold) {
-        console.log('collecting ' + scheduledForRemoval.length)
-        collectGarbageEntities()
-        collecting = false
-      }
-    } */
   }
   let render = (function () {
     let p1 = vec2.create()
@@ -2452,7 +2447,7 @@ Object.assign(window, { BashError, ReadWriter, Scanner, Lexer, FileStream, Scrip
 
   Object.assign(window, { dbgLog, getDbgLog: () => dbgLog })
   let dbgTimes = [] // stores times for log entries, used for fading inactive logs
-  let shell = null
+  let shell: PrimaryShell | null = null
   let files
   /* let wildcard = function (wildcard) {
     let restr = wildcard.replace(/[{}()+.,\\^$|#\s]/g, '\\$&')
@@ -2482,28 +2477,21 @@ Object.assign(window, { BashError, ReadWriter, Scanner, Lexer, FileStream, Scrip
   let isFile = function (file) {
     return !file.hasOwnProperty('contents')
   }
-  let getFile
-  getFile = function (path) {
-    if (path === '') {
-      return null
+  function getEntry(path: string) {
+    if (path[0] !== '/') return null
+    if (path === '/') return files.get('/') ?? null
+    return getDirOf(path)?.contents.get(getFilename(path)) ?? null
+  }
+  function getFile(path: string) {
+    let file = getEntry(path)
+    const visited = new Set<string>()
+    while (file && Object.hasOwn(file, 'link')) {
+      if (visited.has(path)) return null
+      visited.add(path)
+      path = file.link
+      file = getEntry(path)
     }
-    let dirName = path.substring(0, path.lastIndexOf('/')) || '/'
-    let fileName = path.substring(path.lastIndexOf('/') + 1)
-    if (path[0] !== '/' || !files.has(dirName)) {
-      // must always be an absolute path
-      return null
-    }
-    let dir = files.get(dirName)
-    if (!dir.contents.has(fileName)) {
-      return null
-    } else {
-      let file = dir.contents.get(fileName)
-      if (file.hasOwnProperty('contents')) {
-        return null
-      }
-      // links only supported for files right now
-      return file.hasOwnProperty('link') ? getFile(file.link) : file
-    }
+    return file && isFile(file) ? file : null
   }
   Object.assign(window, { getFile })
   let getDir = function (path) {
@@ -2565,40 +2553,72 @@ Object.assign(window, { BashError, ReadWriter, Scanner, Lexer, FileStream, Scrip
     }
   }
   Object.assign(window, { deserializeDir, files })
-  let addDirToIndex
-  // merges entire file systems, when manually called, should be called with '/'
-  addDirToIndex = (path, dir) => {
-    let exists = files.has(path)
-    let odir = null
-    if (!exists) {
-      files.set(path, dir)
-    } else {
-      odir = files.get(path)
-    }
-    for (let key of dir.contents.keys()) {
-      if (exists) {
-        odir.contents.set(key, dir.contents.get(key))
-      }
-      if (isDir(dir.contents.get(key))) {
-        addDirToIndex((path !== '/' ? path + '/' : path) + key, dir.contents.get(key))
-      }
+  function childPath(parent: string, name: string) {
+    return (parent === '/' ? '' : parent) + '/' + name
+  }
+  function removeDirFromIndex(path: string, dir) {
+    files.delete(path)
+    for (const [name, entry] of dir.contents) {
+      if (isDir(entry)) removeDirFromIndex(childPath(path, name), entry)
     }
   }
-  let stored = localStorage.getItem('arenash')
-  if (stored !== null) {
+  function addDirToIndex(path: string, dir) {
+    const existing = files.get(path) ?? dir
+    files.set(path, existing)
+    for (const [name, entry] of dir.contents) {
+      const entryPath = childPath(path, name)
+      if (isDir(entry)) {
+        existing.contents.set(name, addDirToIndex(entryPath, entry))
+      } else {
+        const replacedDir = files.get(entryPath)
+        if (replacedDir) removeDirFromIndex(entryPath, replacedDir)
+        existing.contents.set(name, entry)
+      }
+    }
+    return existing
+  }
+
+  let storageWritable = true
+  function loadFs() {
+    let stored: string | null
+    try {
+      stored = localStorage.getItem('arenash')
+    } catch {
+      storageWritable = false
+      dbg('Virtual filesystem storage is unavailable')
+      return
+    }
+    if (stored === null) return
+
     try {
       addDirToIndex('/', deserializeDir(JSON.parse(stored)))
-    } catch (e) {
-      console.log('arenash data was corrupted; set to arenash-bak')
-      dbg('arenash data was corrupted; made backup')
-      console.log(e)
-      localStorage.setItem('arenash-bak', stored)
-      localStorage.removeItem('arenash')
+    } catch {
+      files.clear()
+      try {
+        localStorage.setItem('arenash-bak', stored)
+        localStorage.removeItem('arenash')
+        dbg('Virtual filesystem was corrupt. A backup was saved as arenash-bak.')
+      } catch {
+        storageWritable = false
+        dbg('Virtual filesystem was corrupt and could not be backed up')
+      }
     }
   }
-  let saveFs = function () {
-    shell.exit()
-    localStorage.arenash = JSON.stringify(serializeDir(files.get('/')))
+  loadFs()
+
+  function saveFs() {
+    shell?.saveHistory()
+    if (!storageWritable) {
+      dbg('Could not save the virtual filesystem')
+      return 1
+    }
+    try {
+      localStorage.setItem('arenash', JSON.stringify(serializeDir(files.get('/'))))
+      return 0
+    } catch {
+      dbg('Could not save the virtual filesystem')
+      return 1
+    }
   }
   Object.assign(window, { saveFs })
   let ok = ['true', '1', 'yes']
@@ -2632,7 +2652,6 @@ Object.assign(window, { BashError, ReadWriter, Scanner, Lexer, FileStream, Scrip
   let makeShell
   let versionNum = '0.0'
   let versionFile = getFile('/etc/version')
-  console.log(versionFile)
   if (!versionFile) {
     dbg('loading defaults')
     addDirToIndex('/', {
@@ -2726,15 +2745,17 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
           },
           ls: {
             mode: 0b001,
-            exec: function (args, stdin, stdout, stderr, wd, env) {
+            exec: function (args, _stdin, stdout, stderr, wd, env) {
               if (args.length === 1) {
                 args.push(wd)
               }
+              let status = 0
               for (let i = 1; i < args.length; i++) {
                 let path = resolvePath(args[i], wd, env)
                 let dir = getDir(path)
                 if (dir === null) {
-                  stderr.write('ls: ' + args[i] + ': No such file or directory\n')
+                  stderr.write('ls: ' + args[i] + ': No such directory\n')
+                  status = 1
                   continue
                 }
                 if (args.length > 2) {
@@ -2748,8 +2769,8 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
                 if (i < args.length - 1) {
                   stdout.write('\n')
                 }
-                return 0
               }
+              return status
             },
           },
           uname: {
@@ -2907,7 +2928,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
             exec: function (args, stdin, stdout, stderr, wd, env) {
               for (let i = 1; i < args.length; i++) {
                 let path = resolvePath(args[i], wd, env)
-                let obj = getObj(path)
+                let obj = getEntry(path)
                 if (obj === null) {
                   stderr.write('rm: ' + args[i] + ': No such file\n')
                 } else if (isDir(obj)) {
@@ -2922,58 +2943,56 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
           },
           mv: {
             mode: 0b001,
-            exec: function (args, stdin, stdout, stderr, wd, env) {
+            exec: function (args, _stdin, _stdout, stderr, wd, env) {
               if (args.length < 3) {
-                stderr.write('mv: nothing to move\n')
+                stderr.write('mv: expected a source and destination\n')
+                return 1
               }
-              let destPath = resolvePath(args[args.length - 1], wd, env)
-              let dest = getObj(destPath)
-              if (dest === null || isFile(dest)) {
-                if (args.length > 3) {
-                  stderr.write('mv: Too many args for rename\n')
-                  return
+              const destination = resolvePath(args.at(-1), wd, env)
+              const container = getDir(destination)
+              if (!container && args.length > 3) {
+                stderr.write('mv: destination must be a directory for multiple sources\n')
+                return 1
+              }
+
+              let status = 0
+              for (const source of args.slice(1, -1)) {
+                const path = resolvePath(source, wd, env)
+                const name = getFilename(path)
+                const target = container ? childPath(destination, name) : destination
+                const entry = getEntry(path)
+                const parent = getDirOf(path)
+                const targetParent = getDirOf(target)
+                const replaced = getEntry(target)
+                let error: string
+                if (!entry) error = 'No such file or directory'
+                else if (!parent) error = 'Cannot move the root directory'
+                else if (path === target) continue
+                else if (!targetParent) error = 'Destination directory does not exist'
+                else if (isDir(entry) && target.startsWith(path + '/')) {
+                  error = 'Cannot move a directory into itself'
+                } else if (isDir(entry) && (wd === path || wd.startsWith(path + '/'))) {
+                  error = 'Cannot move the working directory or its parent'
+                } else if (replaced && isDir(entry) !== isDir(replaced)) {
+                  error = 'Source and destination have different types'
+                } else if (replaced && isDir(replaced) && replaced.contents.size > 0) {
+                  error = 'Destination directory is not empty'
                 }
-                dest = getDirOf(destPath)
-                if (dest === null) {
-                  stderr.write('mv: Unable to write to directory\n')
-                  return
+                if (error) {
+                  stderr.write('mv: ' + source + ': ' + error + '\n')
+                  status = 1
+                  continue
                 }
 
-                let path = resolvePath(args[1], wd, env)
-                let obj = getObj(path)
-                if (obj === null) {
-                  stderr.write('mv: ' + args[1] + ': No such file\n')
-                  return
-                } else {
-                  let parent = getDirOf(path)
-                  parent.contents.delete(getFilename(path))
-                  dest.contents.set(getFilename(destPath), obj)
-                }
-                return
-              }
-              for (let i = 1; i < args.length - 1; i++) {
-                let path = resolvePath(args[i], wd, env)
-                let obj = getObj(path)
-                if (obj === null) {
-                  stderr.write('mv: ' + args[i] + ': No such file\n')
-                } else if (isDir(obj)) {
-                  let parent = getDirOf(path)
-                  parent.contents.delete(getFilename(path))
-                  files.delete(path)
-                  dest.contents.set(getFilename(path), obj)
-                  files.set(path, obj)
-                  stderr.write(
-                    'mv: ' +
-                      args[i] +
-                      ': warning: nested directories will be broken until reload (TODO)\n',
-                  )
-                } else {
-                  let parent = getDirOf(path)
-                  parent.contents.delete(getFilename(path))
-                  dest.contents.set(getFilename(path), obj)
+                parent.contents.delete(name)
+                targetParent.contents.set(getFilename(target), entry)
+                if (isDir(entry)) {
+                  removeDirFromIndex(path, entry)
+                  if (replaced) removeDirFromIndex(target, replaced)
+                  addDirToIndex(target, entry)
                 }
               }
-              return 0
+              return status
             },
           },
           rmdir: {
@@ -3027,8 +3046,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
           save: {
             mode: 0b001,
             exec: function (_args, _stdin, _stdout, _stderr, _wd, _env) {
-              saveFs()
-              return 0
+              return saveFs()
             },
           },
           cat: {
@@ -3569,7 +3587,6 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
   })
 
   makeShell = async (stdin, stdout, stderr, wd, environment, interactive, login, primary) => {
-    let that
     let shellArgs = ['-']
     let typed = ''
     let clipboard = ''
@@ -3612,14 +3629,14 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
     let makeRun
     let execute
     let runCommand
-    makeRun = (execArgs, interactive) => {
+    makeRun = (execArgs, interactive, depth: number) => {
       return {
         exec: (args: string[], stdin, stdout, stderr): Promise<number> => {
-          return runCommand(args, stdin, stdout, stderr, execArgs, interactive)
+          return runCommand(args, stdin, stdout, stderr, execArgs, interactive, depth)
         },
         env: (name: string): string => {
           if (name.length === 1 && name >= '0' && name <= '9') {
-            return execArgs[name]
+            return execArgs[name] ?? ''
           }
           if (name === '-' && interactive) {
             return 'i'
@@ -3628,10 +3645,14 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
         },
       }
     }
-    execute = async (script, stdin, stdout, stderr, execArgs, interactive) => {
+    execute = async (script, stdin, stdout, stderr, execArgs, interactive, depth = 0) => {
+      if (depth >= 32) {
+        stderr.write('Maximum command expansion depth reached\n')
+        return 1
+      }
       let [s, err] = await Parser.ParseString(script)
       s.getFile = getFileStream
-      if (interactive) {
+      if (interactive && depth === 0) {
         // TODO: switch to PS1 environment variable
         stdout.write(that.prompt + script + '\n')
       }
@@ -3639,31 +3660,26 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
         stderr.write('Error parsing line: ' + BashError[err] + '\n')
         return 1
       }
-      return await s.run(makeRun(execArgs, interactive), stdin, stdout, stderr)
+      return await s.run(makeRun(execArgs, interactive, depth), stdin, stdout, stderr)
+    }
+    function saveHistory() {
+      if (!interactive) return
+
+      const path = resolvePath(environment.get('HISTFILE'), wd, environment)
+      const parent = getDirOf(path)
+      if (!parent) return
+      const name = getFilename(path)
+      const entry = parent.contents.get(name)
+      if (entry && typeof entry.data !== 'string') return
+
+      const limit = Number.parseInt(environment.get('HISTSIZE'), 10)
+      const entries = history.filter((line) => line.length > 0)
+      const data = (limit === 0 ? [] : limit > 0 ? entries.slice(-limit) : entries).join('\n')
+      if (entry) entry.data = data
+      else parent.contents.set(name, { mode: 0b110, data })
     }
     let exit = () => {
-      if (interactive) {
-        if (environment.has('HISTFILE')) {
-          let path = resolvePath(environment.get('HISTFILE'), wd, environment)
-          let histfile = getObj(path)
-          let histText = environment.has('HISTSIZE')
-            ? history
-                .slice(-parseInt(environment.get('HISTSIZE'), 10))
-                .filter((s) => s.length > 0)
-                .join('\n')
-            : history.filter((s) => s.length > 0).join('\n')
-          if (histfile === null) {
-            let parent = getDirOf(path)
-            let file = {
-              mode: 0b110,
-              data: histText,
-            }
-            parent.contents.set(getFilename(path), file)
-          } else {
-            histfile.data = histText
-          }
-        }
-      }
+      saveHistory()
       if (dbgStack.length > 1) {
         popProg()
         looping = false
@@ -3671,7 +3687,15 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
         dbgActive = false
       }
     }
-    runCommand = async (args, stdin, stdout, stderr, execArgs, interactive): Promise<number> => {
+    runCommand = async (
+      args,
+      stdin,
+      stdout,
+      stderr,
+      execArgs,
+      interactive,
+      depth: number,
+    ): Promise<number> => {
       if (args.length === 0 || args[0][0] === '#') {
         return 0
       }
@@ -3683,31 +3707,25 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
           stderr.write('-: ' + args[0] + ': Is a directory\n')
           return 1
         }
-        let file = getFile(resolved)
-        if (file !== null) {
-          // if ((file.mode & 0b001) !== 0) {
-          if (file.hasOwnProperty('exec')) {
-            let status = file.exec(args, stdin, stdout, stderr, wd, environment)
-            if (status instanceof Promise) {
-              return await status
-            }
-            return status
-          } else {
-            // TODO: make new shell here instead of reusing?
-            return await execute(file.data, stdin, stdout, stderr, args, false)
-          }
-          // } else {
-          //   stderr.write('-: ' + args[0] + ': Is a file\n')
-          // }
+        const file = getFile(resolved)
+        if (file === null) {
+          stderr.write('-: ' + args[0] + ': No such file or directory\n')
+          return 127
         }
-        return 0
+        if ((file.mode & 0b001) === 0) {
+          stderr.write('-: ' + args[0] + ': Permission denied\n')
+          return 126
+        }
+        if (Object.hasOwn(file, 'exec')) {
+          return await file.exec(args, stdin, stdout, stderr, wd, environment)
+        }
+        return await execute(file.data, stdin, stdout, stderr, args, false, depth + 1)
       }
 
       if (aliases.has(args[0])) {
-        let line =
-          aliases.get(args[0]) + (args.length === 1 ? '' : " '" + args.slice(1).join("' '") + "'")
-        console.log('got alias', line, args, args.slice(1).join("' '"))
-        return await execute(line, stdin, stdout, stderr, execArgs, interactive)
+        const quotedArgs = args.slice(1).map((arg) => "'" + arg.replaceAll("'", "'\\''") + "'")
+        const line = [aliases.get(args[0]), ...quotedArgs].join(' ')
+        return await execute(line, stdin, stdout, stderr, execArgs, interactive, depth + 1)
       }
 
       // builtin
@@ -3737,7 +3755,11 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
         wd = path
         return 0
       } else if (args[0] === 'popd') {
-        let path = dirstack.shift()
+        if (dirstack.length === 0) {
+          stderr.write('popd: directory stack is empty\n')
+          return 1
+        }
+        const path = dirstack[0]
         if (getFile(path) !== null) {
           stderr.write('-: cd: ' + args[1] + ': Not a directory\n')
           return 1
@@ -3746,6 +3768,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
           stderr.write('-: cd: ' + args[1] + ': No such file or directory\n')
           return 2
         }
+        dirstack.shift()
         lastdir = wd
         wd = path
         stdout.write(wd + ' ' + dirstack.join(' ') + '\n')
@@ -3795,11 +3818,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
       }
 
       if (functions.has(args[0])) {
-        let status = execute(functions.get(args[0]), stdin, stdout, stderr, args, false)
-        if (status instanceof Promise) {
-          return await status
-        }
-        return status
+        return await execute(functions.get(args[0]), stdin, stdout, stderr, args, false, depth + 1)
       }
 
       // bin
@@ -3817,12 +3836,13 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
               return status
             } else {
               // TODO: make new shell here instead of reusing?
-              return await execute(file.data, stdin, stdout, stderr, args, false)
+              return await execute(file.data, stdin, stdout, stderr, args, false, depth + 1)
             }
           }
         }
       }
       stderr.write('-: ' + args[0] + ': command not found\n')
+      return 127
     }
 
     let lastCtrl = null
@@ -4141,12 +4161,12 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
     }
     if (environment.has('HISTFILE')) {
       let path = resolvePath(environment.get('HISTFILE'), wd, environment)
-      let histfile = getObj(path)
-      if (histfile !== null) {
+      const histfile = getFile(path)
+      if (typeof histfile?.data === 'string') {
         history = histfile.data.split('\n')
       }
     }
-    that = {
+    const that = {
       execute: execute,
       stdin: stdin,
       stdout: stdout,
@@ -4154,6 +4174,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
       prompt: '$ ',
       showPrompt: true,
       exit: exit,
+      saveHistory,
     }
     if (primary) {
       setPrimary(that)
@@ -4184,7 +4205,12 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
           if (typed.length === 0) {
             dbgActive = false
           } else {
-            await execute(typed, stdin, stdout, stderr, shellArgs, true)
+            try {
+              await execute(typed, stdin, stdout, stderr, shellArgs, true)
+            } catch (error) {
+              console.error(error)
+              stderr.write('Command failed unexpectedly\n')
+            }
           }
           typed = ''
         } else if (isPrintable(e.keyCode)) {
@@ -4375,15 +4401,13 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
     let life = 5000
     ctx.globalAlpha = 1
     ctx.font = '10px monospace'
-    if (dbgProg.hasOwnProperty('tick')) {
-      if (dbgProg !== null) {
-        dbgProg.tick()
-      }
-    } else {
+    if (dbgProg?.tick) {
+      dbgProg.tick()
+    } else if (dbgProg) {
       promptTick()
     }
     let promptLength = 0
-    if (dbgActive && dbgProg.showPrompt) {
+    if (dbgActive && dbgProg?.showPrompt) {
       promptLength = 1
       let y = height - 40 - 1 * lineHeight
       ctx.fillText(dbgProg.prompt + dbgPrompt, 10, y)
@@ -4411,11 +4435,9 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
     }
     ctx.restore()
   }
-  let coreTick
-  coreTick = function () {
+  function coreTick(timestamp: number) {
     requestAnimationFrame(coreTick)
-    frameStart = performance.now()
-    gameTick()
+    gameTick(timestamp)
     renderTick()
   }
   let startGame = function () {
@@ -4577,7 +4599,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
     },
     false,
   )
-  window.addEventListener('beforeunload', function () {
+  window.addEventListener('pagehide', function () {
     saveFs()
   })
   Object.assign(window, { canvas, ctx, camera, icamera, render, models, hulls, entities, removed })
