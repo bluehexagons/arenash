@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 const path = require('node:path')
 const { app, BrowserWindow } = require('electron')
 

@@ -1,0 +1,19 @@
+ArenaSH
+Copyright 2015-2026 Loren Crain (bluehexagons) and ArenaSH contributors
+Source: https://github.com/bluehexagons/arenash
+The first ArenaSH commit records the project as a fork of CGS.
+
+ArenaSH software, including documentation and configuration, is provided
+under the Apache License, Version 2.0 (LICENSE).
+
+The ArenaSH cursor (assets/crsr.png) and model meshes (assets/models.ts)
+are artwork credited to Loren Crain (bluehexagons). These assets are
+provided under Creative Commons Attribution-NonCommercial 4.0 International.
+See LICENSES/CC-BY-NC-4.0.txt and https://creativecommons.org/licenses/by-nc/4.0/.
+The cursor also appears as the site's favicon. The model mesh data is
+embedded in the production JavaScript bundle.
+
+The current browser build bundles gl-matrix under the MIT License.
+See THIRD-PARTY-LICENSES.md in the build output for the bundled notices.
+The vendored gl-matrix 2.2.0 in early Git revisions carries its original
+two-clause BSD license notice in gl-matrix.js.

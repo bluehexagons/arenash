@@ -1,6 +1,9 @@
 {
   "name": "arenash",
   "version": "0.0.0",
+  "description": "A browser arena prototype with a Bash-inspired in-game shell",
+  "license": "Apache-2.0 AND CC-BY-NC-4.0",
+  "repository": "github:bluehexagons/arenash",
   "private": true,
   "type": "module",
   "main": "launch.cjs",

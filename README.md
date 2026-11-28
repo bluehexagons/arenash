@@ -1,8 +1,12 @@
 # ArenaSH
 
-ArenaSH is a Canvas 2D arena prototype with a Bash-inspired in-game shell. The
-shell works with a virtual filesystem stored in browser local storage or the
-Electron app profile.
+ArenaSH is a 2015 Canvas 2D arena prototype with a Bash-inspired in-game shell.
+It runs in a desktop browser or Electron using a keyboard and mouse. The shell
+supports commands such as `ls`, `cd`, `echo`, and `cat`, plus pipelines and
+redirection. It operates on a virtual filesystem and saves data locally in the
+current browser or Electron profile.
+
+## Controls
 
 - Choose a ship with `2`, `3`, `Z`, `X`, or `C`. After choosing a ship, `1`
   equips the Pewgun card.
@@ -15,8 +19,7 @@ Electron app profile.
 ## Development
 
 Use Node.js 24 and npm. With nvm, run `nvm install` and `nvm use` from the
-checkout. Debian is the primary development environment. The demo targets
-current desktop browsers and uses a keyboard and mouse.
+checkout. Debian is the primary development environment.
 
 ```sh
 npm ci
@@ -24,12 +27,24 @@ npm run dev
 ```
 
 Open the loopback URL Vite prints. Run `npm run check` for the TypeScript,
-Oxlint, Oxfmt, shell tests, and production-build checks. Use `npm run format`
-to format source and project configuration.
+Oxlint, Oxfmt, shell tests, and production-build checks. Run `npm test` for the
+shell tests alone and `npm run format` to apply formatting.
 
-`npm run build` produces a static site in `dist/`. Use `npm run preview` to
-serve that output locally. Run `npm run desktop` to build and open the same
-demo in Electron. Electron downloads its runtime on first use.
+`npm run build` produces a static site in `dist/` with the project licenses
+and bundled dependency notices. Serve the entire directory to keep those
+notices with the build. Use `npm run preview` to serve it locally or
+`npm run desktop` to build and open it in Electron. Electron downloads its
+runtime on first use.
+
+## Contributing
+
+The canvas game and browser integration live in [arenash.ts](arenash.ts). The
+shell parser and streams live in [bash.ts](bash.ts). The cursor and mesh data
+live under [assets/](assets/).
+
+Run `npm run check` before submitting a change. For gameplay or shell fixes,
+include steps to reproduce the behavior. Include attribution and licensing
+details with any proposed artwork.
 
 ## Basaltwater preview
 
@@ -47,3 +62,15 @@ If the saved dev command must rerun, use
 `basaltwater-web preview restart arenash --wait 60 --json`. Open the exact URL
 and check a changed asset or behavior. LAN clients need to trust the gateway
 CA shown by `basaltwater-web ca`.
+
+## Licenses
+
+- The software, documentation, and configuration are licensed under
+  [Apache License 2.0](LICENSE).
+- The cursor and model meshes are licensed under
+  [Creative Commons Attribution-NonCommercial 4.0 International](LICENSES/CC-BY-NC-4.0.txt).
+  The default browser build includes both assets. Keep their attribution and
+  license notice when sharing them, and indicate any changes.
+- Third-party dependencies retain their own licenses. See [NOTICE](NOTICE)
+  for credits and `dist/THIRD-PARTY-LICENSES.md` for licenses bundled into the
+  browser build.
