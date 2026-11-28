@@ -6,6 +6,8 @@ supports commands such as `ls`, `cd`, `echo`, and `cat`, plus pipelines and
 redirection. It operates on a virtual filesystem and saves data locally in the
 current browser or Electron profile.
 
+[Play ArenaSH on GitHub Pages](https://bluehexagons.github.io/arenash/).
+
 ## Controls
 
 - Choose a ship with `2`, `3`, `Z`, `X`, or `C`. After choosing a ship, `1`
@@ -45,6 +47,13 @@ live under [assets/](assets/).
 Run `npm run check` before submitting a change. For gameplay or shell fixes,
 include steps to reproduce the behavior. Include attribution and licensing
 details with any proposed artwork.
+
+## GitHub Pages
+
+The [Pages workflow](.github/workflows/pages.yml) runs `npm run check` on
+`main` and publishes the resulting `dist/` directory after the checks pass.
+Re-run it from the Actions tab to republish `main`. Vite uses relative asset
+URLs so the build works under the `/arenash/` path and in Electron.
 
 ## Basaltwater preview
 
