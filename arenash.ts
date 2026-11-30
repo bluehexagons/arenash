@@ -285,6 +285,7 @@ interface PrimaryShell {
   const training = { moved: false, fired: false, equipped: false, reloaded: false, shell: false }
   const zoom = 0.24
   const spawnWarning = 650
+  const contactCooldown = 900
   const maxEnemies = 6
   let attachWeapon = function (weapon, parent, position, rotation) {
     weapon.parent = parent
@@ -387,18 +388,51 @@ interface PrimaryShell {
       }
     })(),
   }
-  let copyModel = function (model) {
-    let arr = []
-    let i = model.length
-    arr.length = i
-    while (i--) {
-      arr[i] = [model[i][0], model[i][1]]
+  const modelGeometry = new Map<string, { surface: Path2D; outline: Path2D; radius: number }>()
+
+  function geometryFor(name: string) {
+    const cached = modelGeometry.get(name)
+    if (cached) return cached
+
+    const surface = new Path2D()
+    const outline = new Path2D()
+    const edges = new Map<string, { from: number[]; to: number[]; count: number }>()
+    const vertices: number[][] = models[name]
+    let radius = 0
+    for (let i = 0; i < vertices.length; i += 3) {
+      const triangle = vertices.slice(i, i + 3)
+      surface.moveTo(triangle[0][0], triangle[0][1])
+      surface.lineTo(triangle[1][0], triangle[1][1])
+      surface.lineTo(triangle[2][0], triangle[2][1])
+      surface.closePath()
+      for (let j = 0; j < 3; j++) {
+        const from = triangle[j]
+        const to = triangle[(j + 1) % 3]
+        const a = from.join(',')
+        const b = to.join(',')
+        if (a === b) continue
+        const key = a < b ? a + '/' + b : b + '/' + a
+        const edge = edges.get(key)
+        if (edge) edge.count++
+        else edges.set(key, { from, to, count: 1 })
+        radius = Math.max(radius, Math.hypot(from[0], from[1]))
+      }
     }
-    return arr
+    for (const { from, to, count } of edges.values()) {
+      if (count !== 1) continue
+      outline.moveTo(from[0], from[1])
+      outline.lineTo(to[0], to[1])
+    }
+
+    const geometry = { surface, outline, radius }
+    modelGeometry.set(name, geometry)
+    return geometry
   }
+
   class MeshInstance {
     model
-    mesh
+    geometry: ReturnType<typeof geometryFor>
+    private collisionVertices: number[][]
     scale
     rotation
     facing
@@ -406,12 +440,12 @@ interface PrimaryShell {
     stale
     constructor(modelName, scale, rotation) {
       this.model = models[modelName]
-      this.mesh = copyModel(models[modelName])
+      this.geometry = geometryFor(modelName)
       this.scale = scale
       this.rotation = rotation
       this.facing = [Math.sin(rotation), Math.cos(rotation)]
       this.transform = mat3.create()
-      this.stale = scale !== 1 || rotation !== 0
+      this.stale = true
     }
     setRotation(rotation) {
       if (this.rotation !== rotation) {
@@ -437,31 +471,29 @@ interface PrimaryShell {
         this.scale = scale
       }
     }
-    update() {
-      let i, model, mesh, transform
+    get mesh() {
+      this.collisionVertices ??= this.model.map(([x, y]) => [x, y])
       if (this.stale) {
         setTransform(this.transform, this.scale, this.facing)
-        model = this.model
-        mesh = this.mesh
-        transform = this.transform
-        i = model.length
-        while (i--) {
-          vec2.transformMat3(mesh[i], model[i], transform)
+        for (let i = 0; i < this.model.length; i++) {
+          vec2.transformMat3(this.collisionVertices[i], this.model[i], this.transform)
         }
         this.stale = false
       }
+      return this.collisionVertices
     }
   }
   class CollisionData {
     entity
     mask
-    mesh
     node
     constructor(entity, mask) {
       this.entity = entity
       this.mask = mask
-      this.mesh = entity.collisionMesh || entity.mesh.mesh
       this.node = -1
+    }
+    get mesh() {
+      return this.entity.collisionMesh || this.entity.mesh.mesh
     }
     get active() {
       return this.node !== -1
@@ -476,8 +508,6 @@ interface PrimaryShell {
     }
   }
   class Projectile {
-    mesh
-    modelName
     parent
     collision
     pos
@@ -485,10 +515,7 @@ interface PrimaryShell {
     delta
     speed
     rotation
-    scale
     constructor(data, parent) {
-      this.mesh = null
-      this.modelName = ''
       this.parent = parent
       this.collision = bulletCollisions.line
       this.pos = vec2.clone(parent.pos)
@@ -496,11 +523,8 @@ interface PrimaryShell {
       this.delta = vec2.create()
       this.speed = 0
       this.rotation = 0
-      this.scale = 1
     }
     init() {
-      this.mesh = new MeshInstance(this.modelName, this.scale, this.rotation)
-      this.mesh.update()
       this.delta[0] = -Math.sin(this.rotation) * this.speed
       this.delta[1] = Math.cos(this.rotation) * this.speed
     }
@@ -512,10 +536,8 @@ interface PrimaryShell {
       mask
       constructor(data, parent) {
         super(data, parent)
-        this.scale = 30
         this.rotation = parent.mesh.rotation + (Math.random() * 2 - 1) * data.spread
         this.speed = (data.speed + (Math.random() * 2 - 1) * data.variance) * frameTime
-        this.modelName = 'triangle_bullet'
         this.killOn = now + data.lifetime
         this.mask = data.mask
       }
@@ -630,7 +652,6 @@ interface PrimaryShell {
       // mat3.rotate(ship.transform, ship.transform, ma-matrixAngle(ship.transform))
       // ship.mesh.setRotation(ma)
       ship.mesh.setFacing(mn)
-      ship.mesh.update()
     }
     tick.rotateToMouse = function (ship) {
       ship.turnRate = ship.turnRate * frameTime
@@ -673,6 +694,7 @@ interface PrimaryShell {
   let hitHandlers = {
     reduceAndRemove: function () {
       this.hitpoints--
+      this.hitFlashUntil = now + 110
       if (this.hitpoints > 0) return
       entities.removeNode(this.node)
       this.collider.active = false
@@ -794,7 +816,6 @@ interface PrimaryShell {
       this.projectileData.mask = collisionMasks.enemy
       this.mesh = new MeshInstance(this.modelName, this.scale, this.rotation)
       // this.mesh.setRotation(this.rotation)
-      this.mesh.update()
     }
   }
   let weapons = {
@@ -854,6 +875,7 @@ interface PrimaryShell {
     node
     ticks
     maxHitpoints = 0
+    hitFlashUntil = 0
     equipment
     collider
     constructor(data) {
@@ -891,7 +913,6 @@ interface PrimaryShell {
         ;(this.data.get('equipment') || traits.singleWeapon)(this)
         this.equipment.setBuiltin(makeWeapon(this.weapon, null, null, null))
       }
-      this.mesh.update()
       this.collider = new CollisionData(this, this.collisionMasks)
     }
   }
@@ -1083,7 +1104,6 @@ interface PrimaryShell {
         if (previous.equipment.active === previous.equipment.builtin) ship.equipment.swap()
       }
     }
-    ship.mesh.update()
   }
 
   function resetRun() {
@@ -1130,7 +1150,7 @@ interface PrimaryShell {
       enemy.pos[1] += (dy / distance) * step
     } else if (now >= hitUntil) {
       ship.hitpoints = Math.max(0, ship.hitpoints - 45)
-      hitUntil = now + 900
+      hitUntil = now + contactCooldown
       if (ship.hitpoints === 0) resetControls()
     }
     for (const neighbor of enemies) {
@@ -1144,7 +1164,6 @@ interface PrimaryShell {
       enemy.pos[1] += y * push
     }
     enemy.mesh.setRotation(Math.atan2(dy, dx) - Math.PI * 0.5)
-    enemy.mesh.update()
   }
 
   function updateWave(enemies: Ship[]) {
@@ -1254,6 +1273,7 @@ interface PrimaryShell {
       // vec3.transformMat4 = function(out, a, m) <-- can be used to get position from mat4
       mat4.translate(camera, camera, delta)
       mat4.invert(icamera, camera)
+      paintPending = true
     }
   })()
   let scale = (function () {
@@ -1261,6 +1281,7 @@ interface PrimaryShell {
     return function (scale) {
       mat4.scale(camera, camera, scale)
       mat4.invert(icamera, camera)
+      paintPending = true
     }
   })()
   let previousFrameTime: number | null = null
@@ -1281,64 +1302,6 @@ interface PrimaryShell {
       resetInput()
     }
   }
-  let render = (function () {
-    let p1 = vec2.create()
-    let p2 = vec2.create()
-    let p3 = vec2.create()
-    return function (model, parent) {
-      let i = model.length
-      let pos = parent.pos
-      // vec2.transformMat3(pos, parent.pos, camera)
-      ctx.beginPath()
-      while (i >= 3) {
-        i = i - 3
-
-        vec2.add(p1, model[i], pos)
-        vec2.transformMat4(p1, p1, camera)
-        ctx.moveTo(p1[0], p1[1])
-
-        vec2.add(p2, model[i + 1], pos)
-        vec2.transformMat4(p2, p2, camera)
-        ctx.lineTo(p2[0], p2[1])
-
-        vec2.add(p3, model[i + 2], pos)
-        vec2.transformMat4(p3, p3, camera)
-        ctx.lineTo(p3[0], p3[1])
-
-        ctx.lineTo(p1[0], p1[1])
-      }
-      ctx.closePath()
-      ctx.fill()
-      ctx.stroke()
-    }
-  })()
-  /* let renderHull = (function () {
-    let vec = vec2.create()
-    let pos = vec2.create()
-    return function (hull, parent, transform) {
-      let i = hull.length - 1
-      // vec2.transformMat3(pos, parent.pos, camera)
-      pos = parent.pos
-      ctx.beginPath()
-
-      vec2.copy(vec, hull[i])
-      vec2.transformMat3(vec, vec, transform)
-      vec2.add(vec, vec, pos)
-      vec2.transformMat3(vec, vec, camera)
-      ctx.moveTo(vec[0], vec[1])
-      while (i--) {
-        vec2.copy(vec, hull[i])
-        vec2.transformMat3(vec, vec, transform)
-        vec2.add(vec, vec, pos)
-        vec2.transformMat3(vec, vec, camera)
-        ctx.lineTo(vec[0], vec[1])
-
-        ctx.closePath()
-        ctx.stroke()
-        ctx.fill()
-      }
-    }
-  }()) */
   let width = 0
   let height = 0
   let density = 1
@@ -3452,51 +3415,33 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
     ctx.textAlign = 'left'
   }
 
-  const modelSizes = Object.fromEntries(
-    Object.entries(models).map(([name, points]) => [
-      name,
-      Math.max(...points.map(([x, y]) => Math.hypot(x, y))),
-    ]),
-  )
+  const gridStep = 44
+  const gridTileSize = gridStep * 4
+  const gridTransform = new DOMMatrix()
+  let gridPattern: CanvasPattern
+  let arenaVignette: CanvasGradient
+  let paintPending = true
+  let hoveredButton: (typeof buttons)[number]
 
-  function drawIcon(modelName: string, x: number, y: number, size: number, angle = 0) {
-    ctx.save()
-    ctx.translate(x, y)
-    ctx.rotate(angle)
-    const model = models[modelName]
-    size /= modelSizes[modelName]
-    ctx.beginPath()
-    for (let i = 0; i < model.length; i += 3) {
-      ctx.moveTo(model[i][0] * size, -model[i][1] * size)
-      ctx.lineTo(model[i + 1][0] * size, -model[i + 1][1] * size)
-      ctx.lineTo(model[i + 2][0] * size, -model[i + 2][1] * size)
-      ctx.closePath()
+  function makeGridPattern() {
+    const tile = document.createElement('canvas')
+    tile.width = tile.height = gridTileSize
+    const grid = tile.getContext('2d')
+    grid.fillStyle = colors.background
+    grid.fillRect(0, 0, gridTileSize, gridTileSize)
+    for (let i = 0; i < gridTileSize; i += gridStep) {
+      grid.fillStyle = i === 0 ? '#243844' : '#182832'
+      grid.fillRect(i, 0, 1, gridTileSize)
+      grid.fillRect(0, i, gridTileSize, 1)
     }
-    ctx.fillStyle = '#21494b'
-    ctx.strokeStyle = colors.mint
-    ctx.fill()
-    ctx.stroke()
-    ctx.restore()
+    grid.fillStyle = '#324a54'
+    grid.fillRect(0, 0, 4, 4)
+    return ctx.createPattern(tile, 'repeat')
   }
 
-  function drawBackdrop() {
-    ctx.fillStyle = colors.background
-    ctx.fillRect(0, 0, width, height)
-    const step = 44
-    const ox = (width / 2 + camera[12]) % step
-    const oy = (height / 2 - camera[13]) % step
-    ctx.strokeStyle = '#172731'
-    ctx.beginPath()
-    for (let x = ox; x < width; x += step) {
-      ctx.moveTo(Math.round(x) + 0.5, 0)
-      ctx.lineTo(Math.round(x) + 0.5, height)
-    }
-    for (let y = oy; y < height; y += step) {
-      ctx.moveTo(0, Math.round(y) + 0.5)
-      ctx.lineTo(width, Math.round(y) + 0.5)
-    }
-    ctx.stroke()
-    const glow = ctx.createRadialGradient(
+  function resizeBackdrop() {
+    gridPattern ??= makeGridPattern()
+    arenaVignette = ctx.createRadialGradient(
       width / 2,
       height / 2,
       0,
@@ -3504,15 +3449,75 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
       height / 2,
       Math.max(1, Math.hypot(width, height) / 2),
     )
-    glow.addColorStop(0, 'rgba(18, 53, 59, .25)')
-    glow.addColorStop(1, 'rgba(4, 10, 16, .64)')
-    ctx.fillStyle = glow
+    arenaVignette.addColorStop(0, 'rgba(16, 51, 56, .20)')
+    arenaVignette.addColorStop(1, 'rgba(4, 10, 16, .70)')
+  }
+
+  function drawBackdrop() {
+    gridTransform.e = Math.round(width / 2 + camera[12]) % gridTileSize
+    gridTransform.f = Math.round(height / 2 - camera[13]) % gridTileSize
+    gridPattern.setTransform(gridTransform)
+    ctx.fillStyle = gridPattern
+    ctx.fillRect(0, 0, width, height)
+    ctx.fillStyle = arenaVignette
     ctx.fillRect(0, 0, width, height)
   }
 
-  function drawThreatMarker(pos: vec2) {
-    const x = pos[0] * zoom + camera[12]
-    const y = pos[1] * zoom + camera[13]
+  function drawGeometry(
+    geometry: ReturnType<typeof geometryFor>,
+    fill: string,
+    accent: string,
+    screenScale: number,
+  ) {
+    ctx.fillStyle = fill
+    ctx.fill(geometry.surface)
+    ctx.globalAlpha = 0.37
+    ctx.strokeStyle = accent
+    ctx.lineWidth = 0.75 / screenScale
+    ctx.stroke(geometry.surface)
+    ctx.globalAlpha = 1
+    ctx.lineWidth = 1.15 / screenScale
+    ctx.stroke(geometry.outline)
+  }
+
+  function drawIcon(modelName: string, x: number, y: number, size: number, angle = 0) {
+    const geometry = geometryFor(modelName)
+    const scale = size / geometry.radius
+    ctx.save()
+    ctx.translate(x, y)
+    ctx.rotate(angle)
+    ctx.scale(scale, -scale)
+    drawGeometry(geometry, '#21494b', colors.mint, scale)
+    ctx.restore()
+  }
+
+  function worldX(pos: vec2) {
+    return pos[0] * camera[0] + camera[12]
+  }
+
+  function worldY(pos: vec2) {
+    return pos[1] * camera[5] + camera[13]
+  }
+
+  function outsideView(x: number, y: number, pad: number) {
+    return Math.abs(x) > width / 2 + pad || Math.abs(y) > height / 2 + pad
+  }
+
+  function drawCraft(mesh: MeshInstance, x: number, y: number, fill: string, accent: string) {
+    const scaleX = mesh.scale * camera[0]
+    const scaleY = mesh.scale * camera[5]
+    const scale = Math.max(Math.abs(scaleX), Math.abs(scaleY))
+    if (scale === 0 || outsideView(x, y, mesh.geometry.radius * scale + 2)) return
+
+    ctx.save()
+    ctx.translate(x, y)
+    ctx.scale(scaleX, scaleY)
+    ctx.rotate(mesh.rotation)
+    drawGeometry(mesh.geometry, fill, accent, scale)
+    ctx.restore()
+  }
+
+  function drawThreatMarker(x: number, y: number) {
     if (Math.abs(x) < width / 2 - 25 && Math.abs(y) < height / 2 - 25) return
     const factor = Math.min((width / 2 - 15) / Math.abs(x), (height / 2 - 15) / Math.abs(y))
     ctx.save()
@@ -3520,60 +3525,113 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
     ctx.rotate(Math.atan2(y, x))
     ctx.fillStyle = colors.coral
     ctx.beginPath()
-    ctx.moveTo(5, 0)
+    ctx.moveTo(6, 0)
     ctx.lineTo(-5, 4)
     ctx.lineTo(-5, -4)
+    ctx.closePath()
     ctx.fill()
     ctx.restore()
   }
 
+  function drawSpawnWarning() {
+    const x = worldX(incoming.pos)
+    const y = worldY(incoming.pos)
+    drawThreatMarker(x, y)
+    if (outsideView(x, y, 28)) return
+    const progress = Math.max(0, 1 - (incoming.arrivesAt - now) / spawnWarning)
+    ctx.strokeStyle = '#ff8c8366'
+    ctx.lineWidth = 1
+    ctx.beginPath()
+    ctx.arc(x, y, 23, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.strokeStyle = colors.coral
+    ctx.lineWidth = 2
+    ctx.beginPath()
+    ctx.arc(x, y, 23, Math.PI / 2, Math.PI / 2 + progress * Math.PI * 2)
+    ctx.stroke()
+    ctx.fillStyle = colors.coral
+    ctx.fillRect(x - 4, y, 8, 1)
+    ctx.fillRect(x, y - 4, 1, 8)
+  }
+
+  function drawProjectiles() {
+    if (!bullets.length) return
+    ctx.beginPath()
+    let bullet
+    while ((bullet = bullets.next()) !== null) {
+      const x = worldX(bullet.pos)
+      const y = worldY(bullet.pos)
+      if (outsideView(x, y, 24)) continue
+      const dx = bullet.delta[0] * camera[0]
+      const dy = bullet.delta[1] * camera[5]
+      const trail = Math.min(1, 20 / Math.hypot(dx, dy))
+      ctx.moveTo(x - dx * trail, y - dy * trail)
+      ctx.lineTo(x, y)
+    }
+    ctx.lineCap = 'round'
+    ctx.strokeStyle = '#e8a95755'
+    ctx.lineWidth = 4
+    ctx.stroke()
+    ctx.strokeStyle = '#ffe3b5'
+    ctx.lineWidth = 1.4
+    ctx.stroke()
+    ctx.lineCap = 'butt'
+  }
+
   function drawWorld() {
+    if (!ship) return
     ctx.save()
     ctx.translate(width / 2, height / 2)
     ctx.scale(1, -1)
-    ctx.lineWidth = 0.8
-    if (incoming) {
-      const x = incoming.pos[0] * zoom + camera[12]
-      const y = incoming.pos[1] * zoom + camera[13]
-      const progress = 1 - (incoming.arrivesAt - now) / spawnWarning
-      ctx.fillStyle = '#ff8c8322'
-      ctx.strokeStyle = colors.coral
-      ctx.beginPath()
-      ctx.arc(x, y, 24 - 9 * progress, 0, Math.PI * 2)
-      ctx.fill()
-      ctx.stroke()
-      ctx.strokeRect(x - 3, y - 3, 6, 6)
-      drawThreatMarker(incoming.pos)
-    }
+    if (incoming) drawSpawnWarning()
 
-    let entity
-    while ((entity = entities.next()) !== null) {
-      ctx.fillStyle = entity.hitpoints < entity.maxHitpoints ? '#974a50' : '#5b303b'
-      ctx.strokeStyle = colors.coral
-      render(entity.mesh.mesh, entity)
-      drawThreatMarker(entity.pos)
-      if (entity.hitpoints < entity.maxHitpoints) {
-        const x = entity.pos[0] * zoom + camera[12] - 12
-        const y = entity.pos[1] * zoom + camera[13] - 31
+    let enemy: Ship
+    while ((enemy = entities.next()) !== null) {
+      const x = worldX(enemy.pos)
+      const y = worldY(enemy.pos)
+      drawThreatMarker(x, y)
+      const flash = now < enemy.hitFlashUntil
+      drawCraft(enemy.mesh, x, y, flash ? '#be6765' : '#562f39', flash ? '#ffd2ba' : colors.coral)
+      if (enemy.hitpoints < enemy.maxHitpoints && !outsideView(x, y - 30, 12)) {
         ctx.fillStyle = colors.border
-        ctx.fillRect(x, y, 24, 2)
+        ctx.fillRect(x - 12, y - 30, 24, 2)
         ctx.fillStyle = colors.coral
-        ctx.fillRect(x, y, (24 * entity.hitpoints) / entity.maxHitpoints, 2)
+        ctx.fillRect(x - 12, y - 30, (24 * enemy.hitpoints) / enemy.maxHitpoints, 2)
       }
     }
 
-    ctx.fillStyle = colors.amber
-    ctx.strokeStyle = '#ffe2b7'
-    while ((entity = bullets.next()) !== null) render(entity.mesh.mesh, entity)
-
-    if (ship) {
-      ctx.fillStyle = ship.hitpoints <= 0 ? '#342d37' : '#244b4d'
-      ctx.strokeStyle = now < hitUntil ? colors.coral : colors.mint
-      render(ship.mesh.mesh, ship)
-      const weapon = ship.equipment.active
-      ctx.fillStyle = weapon === ship.equipment.builtin ? '#89b7c0' : colors.amber
-      render(weapon.mesh.mesh, weapon)
+    drawProjectiles()
+    const x = worldX(ship.pos)
+    const y = worldY(ship.pos)
+    const alive = ship.hitpoints > 0
+    const impact = 4 * (1 - (hitUntil - now) / contactCooldown)
+    const flash = alive && impact < 1
+    if (flash) {
+      ctx.strokeStyle = colors.coral
+      ctx.globalAlpha = 0.7 * (1 - impact)
+      ctx.lineWidth = 1
+      ctx.beginPath()
+      ctx.arc(x, y, 27 + impact * 15, 0, Math.PI * 2)
+      ctx.stroke()
+      ctx.globalAlpha = 1
     }
+    drawCraft(
+      ship.mesh,
+      x,
+      y,
+      alive ? '#244b4d' : '#342d37',
+      alive ? (flash ? '#ddfff4' : colors.mint) : colors.dim,
+    )
+    const weapon = ship.equipment.active
+    const builtIn = weapon === ship.equipment.builtin
+    drawCraft(
+      weapon.mesh,
+      worldX(weapon.pos),
+      worldY(weapon.pos),
+      builtIn ? '#57939d' : '#a47242',
+      builtIn ? '#d9ffef' : colors.amber,
+    )
+
     ctx.restore()
   }
 
@@ -3851,36 +3909,58 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
     ctx.restore()
   }
 
-  function renderTick() {
+  type View = 'terminal' | 'guide' | 'launch' | 'debrief' | 'arena'
+  let paintedView: View
+
+  function getView(): View {
+    if (dbgActive) return 'terminal'
+    if (guideOpen) return 'guide'
+    if (!ship) return 'launch'
+    return ship.hitpoints > 0 ? 'arena' : 'debrief'
+  }
+
+  function renderTick(view: View) {
+    paintPending = false
+    paintedView = view
     ctx.setTransform(density, 0, 0, density, 0, 0)
     ctx.lineWidth = 1
     buttons.length = 0
     drawBackdrop()
     drawWorld()
-    if (dbgActive) {
-      drawTerminal()
-    } else if (guideOpen) {
-      drawGuide()
-    } else if (!ship) {
-      drawLaunch()
-      drawActions()
-    } else if (ship.hitpoints <= 0) {
-      drawHud()
-      drawDebrief()
-      drawActions()
-    } else {
-      drawHud()
-      const loadoutTop = drawLoadout()
-      drawTraining(loadoutTop)
-      drawActions()
+    switch (view) {
+      case 'terminal':
+        drawTerminal()
+        break
+      case 'guide':
+        drawGuide()
+        break
+      case 'launch':
+        drawLaunch()
+        drawActions()
+        break
+      case 'debrief':
+        drawHud()
+        drawDebrief()
+        drawActions()
+        break
+      case 'arena':
+        drawHud()
+        drawTraining(drawLoadout())
+        drawActions()
+        break
     }
-    canvas.style.cursor = buttons.some(contains) ? 'pointer' : ''
+    hoveredButton = buttons.find(contains)
+    const cursor = hoveredButton ? 'pointer' : ''
+    if (canvas.style.cursor !== cursor) canvas.style.cursor = cursor
   }
 
   function coreTick(timestamp: number) {
     requestAnimationFrame(coreTick)
     gameTick(timestamp)
-    renderTick()
+    const view = getView()
+    if (paintPending || view !== paintedView || view === 'arena' || view === 'terminal') {
+      renderTick(view)
+    }
   }
 
   function resetControls() {
@@ -3912,6 +3992,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
     function (e) {
       pointer.x = e.clientX
       pointer.y = e.clientY
+      if (buttons.find(contains) !== hoveredButton) paintPending = true
       e.preventDefault()
     },
     false,
@@ -4049,6 +4130,8 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
     canvas.height = canvas.offsetHeight * density
     width = canvas.offsetWidth
     height = canvas.offsetHeight
+    resizeBackdrop()
+    paintPending = true
     stale = true
   }
   window.addEventListener('resize', resizeCanvas)
@@ -4066,7 +4149,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
   window.addEventListener('pagehide', function () {
     saveFs()
   })
-  Object.assign(window, { canvas, ctx, camera, icamera, render, models, hulls, entities, removed })
+  Object.assign(window, { canvas, ctx, camera, icamera, models, hulls, entities, removed })
   Object.assign(window, { pan, scale, segIntersection, segIntersection2, getShip: () => ship })
   canvas.textContent =
     'ArenaSH requires Canvas. Use keys 2, 3, Z, X or C to choose a ship. Press F1 for controls.'
