@@ -10,13 +10,18 @@ current browser or Electron profile.
 
 ## Controls
 
-- Choose a ship with `2`, `3`, `Z`, `X`, or `C`. After choosing a ship, `1`
-  equips the Pewgun card.
-- Move with `WASD`, aim with the mouse, fire with the left mouse button, and
-  reload with `R`.
-- Open the shell with Enter or the backtick key and close it with Escape. Try
-  `ls` or `echo hello | cat`. Use `save` to persist the virtual filesystem and
-  command history while keeping the shell open.
+- Click a ship or press `2`, `3`, `Z`, `X`, or `C` to deploy. Those same
+  keys change hulls during a run and carry over damage.
+- Move with `WASD`, aim with the mouse, and hold the left mouse button to fire.
+  Moving and firing starts the first wave. Red rings warn of incoming ships.
+  Keep your distance, clear each wave to resupply, and press `R` after losing
+  your ship to fly again.
+- Press `1` to equip Pewgun, `R` to reload it, and `Q` to switch between
+  Pewgun and the built-in gun.
+- Press `F1` or Escape for the field guide. Open the shell with Enter or the
+  backtick key and close it with Escape. Both views pause the arena. In the
+  shell, try `ls` or `echo hello | cat`. Use `save` to persist the virtual
+  filesystem and command history.
 
 ## Development
 

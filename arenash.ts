@@ -50,7 +50,7 @@ interface PrimaryShell {
     q: 'swap',
     e: 'use',
     f: 'activate',
-    shift: 'shift',
+    f1: 'guide',
     ' ': 'hand',
     '`': 'console',
     enter: 'console',
@@ -226,6 +226,8 @@ interface PrimaryShell {
         this.links.push(node)
       }
       this.start.next = null
+      this.last = this.start
+      this.reset()
       this.length = 0
     }
     current() {
@@ -267,17 +269,23 @@ interface PrimaryShell {
   let now = 0
   let entities = new LinkedList()
   let bullets = new LinkedList()
-  let particles = new LinkedList()
-  let spawners = new LinkedList()
   let colliders = new LinkedList()
   let removed = {}
-  let hand = []
-  let discarded = []
-  let ship = null
-  let lastPlayedIndex = null
-  let returnToHand = function (card) {
-    hand.push(card)
-  }
+  let hand: { name: string; ship?: Ship; weapon?: Weapon }[] = []
+  let ship: Ship | null = null
+  let guideOpen = false
+  let wave = 0
+  let defeated = 0
+  let remainingToSpawn = 0
+  let nextSpawnAt = 0
+  let spawnAngle = 0
+  let incoming: { pos: vec2; arrivesAt: number } | null = null
+  let hitUntil = 0
+  let waveClearedAt: number | null = null
+  const training = { moved: false, fired: false, equipped: false, reloaded: false, shell: false }
+  const zoom = 0.24
+  const spawnWarning = 650
+  const maxEnemies = 6
   let attachWeapon = function (weapon, parent, position, rotation) {
     weapon.parent = parent
     weapon.pos = position
@@ -287,11 +295,6 @@ interface PrimaryShell {
     moveForward: function (entity) {
       vec2.copy(entity.lastPos, entity.pos)
       vec2.add(entity.pos, entity.pos, entity.delta)
-    },
-    lifetime: function (entity) {
-      if (entity.killOn <= now) {
-        bullets.removeCurrent()
-      }
     },
   }
   /* let particleBehaviors = {
@@ -473,7 +476,6 @@ interface PrimaryShell {
     }
   }
   class Projectile {
-    ticks
     mesh
     modelName
     parent
@@ -485,7 +487,6 @@ interface PrimaryShell {
     rotation
     scale
     constructor(data, parent) {
-      this.ticks = null
       this.mesh = null
       this.modelName = ''
       this.parent = parent
@@ -517,7 +518,6 @@ interface PrimaryShell {
         this.modelName = 'triangle_bullet'
         this.killOn = now + data.lifetime
         this.mask = data.mask
-        this.ticks = [behaviors.moveForward, behaviors.lifetime]
       }
     }
     return projectiles
@@ -528,12 +528,6 @@ interface PrimaryShell {
     return p
   }
 
-  let copyProps = function (from, to) {
-    let keys = Object.keys(from)
-    for (let key of keys) {
-      to[key] = from[key]
-    }
-  }
   let mapToObj = function (from, to) {
     let keys = from.keys()
     for (let key of keys) {
@@ -566,23 +560,15 @@ interface PrimaryShell {
     }
 
     let swTick = (ship) => {
-      if (ship.equipment.active) doTicks(ship.equipment.active)
-      if (pressed.get('swap')) {
-        if (held.get('shift')) {
-          ship.equipment.drop()
-        } else {
-          ship.equipment.swap()
-        }
-      }
+      if (pressed.get('swap')) ship.equipment.swap()
+      doTicks(ship.equipment.active)
     }
     class SingleWeapon {
-      weapons
       weapon
       builtin
       active
       ship
       constructor(ship) {
-        this.weapons = []
         this.weapon = null
         this.builtin = null
         this.active = null
@@ -590,12 +576,8 @@ interface PrimaryShell {
         ship.ticks.push(swTick)
       }
       equip(weapon) {
-        if (this.weapon) {
-          returnToHand(this.weapon.card)
-        }
         this.weapon = weapon
         this.active = this.weapon
-        this.weapons[0] = this.active
         attachWeapon(weapon, this.ship, this.ship.pos, this.ship.mesh.rotation)
       }
       swap() {
@@ -604,40 +586,11 @@ interface PrimaryShell {
         } else if (this.active === this.weapon && this.builtin) {
           this.active = this.builtin
         }
-        this.weapons[0] = this.active
-      }
-      drop() {
-        if (this.builtin && this.active !== this.builtin) {
-          returnToHand(this.weapon.card)
-          this.weapon = null
-          this.active = this.builtin
-          this.weapons[0] = this.active
-        }
-      }
-      transfer(weapon) {
-        if (!this.weapon) {
-          this.weapon = weapon
-          this.active = this.weapon
-          this.weapons[0] = this.active
-          attachWeapon(weapon, this.ship, this.ship.pos, this.ship.mesh.rotation)
-          return true
-        }
-        return false
-      }
-      dump(ship) {
-        if (this.weapon) {
-          if (!ship.equipment.transfer(this.weapon)) {
-            returnToHand(this.weapon.card)
-          }
-          this.weapon = null
-          this.active = this.builtin
-        }
       }
       setBuiltin(weapon) {
         this.builtin = weapon
         if (!this.active) {
           this.active = this.builtin
-          this.weapons[0] = this.active
           attachWeapon(weapon, this.ship, this.ship.pos, this.ship.mesh.rotation)
         }
       }
@@ -651,7 +604,6 @@ interface PrimaryShell {
     let tick = {
       standard: null,
       rotateToMouse: null,
-      rotateToShip: null,
     }
     let normalized = 1 / Math.sqrt(2)
     let standardTick = function (ship) {
@@ -661,6 +613,7 @@ interface PrimaryShell {
         dx = dx * normalized
         dy = dy * normalized
       }
+      if (dx || dy) training.moved = true
       ship.pos[0] = ship.pos[0] + dx * ship.movementSpeed
       ship.pos[1] = ship.pos[1] + dy * ship.movementSpeed
     }
@@ -682,15 +635,6 @@ interface PrimaryShell {
     tick.rotateToMouse = function (ship) {
       ship.turnRate = ship.turnRate * frameTime
       ship.ticks.push(rotateToMouseTick)
-    }
-    let rotateToShipTick = function (entity) {
-      entity.mesh.setRotation(
-        Math.atan2(ship.pos[1] - entity.pos[1], ship.pos[0] - entity.pos[0]) - Math.PI * 0.5,
-      )
-    }
-    tick.rotateToShip = function (entity) {
-      // entity.turnRate = entity.turnRate * frameTime
-      entity.ticks.push(rotateToShipTick)
     }
     return tick
   })()
@@ -727,14 +671,12 @@ interface PrimaryShell {
   } */
 
   let hitHandlers = {
-    reduceAndRemove: function (_bullet) {
-      this.hitpoints = this.hitpoints - 256
-      if (this.hitpoints < 0) {
-        if (this.node !== null) {
-          entities.removeNode(this.node)
-          colliders.removeNode(this.collider.node)
-        }
-      }
+    reduceAndRemove: function () {
+      this.hitpoints--
+      if (this.hitpoints > 0) return
+      entities.removeNode(this.node)
+      this.collider.active = false
+      defeated++
     },
   }
   let weaponTick = (function () {
@@ -743,39 +685,34 @@ interface PrimaryShell {
       reload: null,
     }
     let autoTick = function (weapon) {
-      if (held.get('shoot')) {
-        if (now >= weapon.nextFire) {
-          weapon.nextFire = now + weapon.fireRate
-          if (weapon.ammunition) {
-            weapon.shoot(weapon)
-          }
-          if (weapon.ammunition > 0) {
-            weapon.ammunition--
-          }
-        }
-      }
+      if ((!held.get('shoot') && !pressed.get('shoot')) || now < weapon.nextFire) return
+      if (!weapon.ammunition || weapon.reloading) return
+      weapon.nextFire = now + weapon.fireRate
+      weapon.shoot(weapon)
+      if (weapon.ammunition > 0) weapon.ammunition--
+      training.fired = true
     }
     tick.auto = function (weapon) {
       weapon.nextFire = 0
-      weapon.fireRate = weapon.fireRate || 0
+      weapon.fireRate = weapon.fireRate || 100
       weapon.ticks.push(autoTick)
     }
     let reloadTick = function (weapon) {
-      if (pressed.get('reload')) {
-        if (!weapon.reloading && weapon.sideAmmo) {
-          weapon.reloading = true
-          weapon.reloadEnd = now + weapon.reloadTime
-          weapon.sideAmmo = weapon.sideAmmo + weapon.ammunition
-          weapon.ammunition = 0
-        }
+      if (
+        pressed.get('reload') &&
+        !weapon.reloading &&
+        weapon.sideAmmo > 0 &&
+        weapon.ammunition < weapon.magSize
+      ) {
+        weapon.reloading = true
+        weapon.reloadEnd = now + weapon.reloadTime
       }
-      if (weapon.reloading) {
-        if (now > weapon.reloadEnd) {
-          weapon.reloading = false
-          weapon.ammunition = Math.min(weapon.sideAmmo, weapon.magSize)
-          weapon.sideAmmo = weapon.sideAmmo - weapon.ammunition
-          dbg('reloaded', weapon.ammunition, weapon.sideAmmo)
-        }
+      if (weapon.reloading && now >= weapon.reloadEnd) {
+        const rounds = Math.min(weapon.sideAmmo, weapon.magSize - weapon.ammunition)
+        weapon.ammunition += rounds
+        weapon.sideAmmo -= rounds
+        weapon.reloading = false
+        training.reloaded = true
       }
     }
     tick.reload = function (weapon) {
@@ -802,6 +739,8 @@ interface PrimaryShell {
     nextFire
     fireRate
     reloadTime
+    reloading = false
+    reloadEnd = 0
     ticks
     equip
     shoot
@@ -840,8 +779,8 @@ interface PrimaryShell {
       if (this.magSize === -1) {
         this.magSize = this.ammunition
       }
-      ;(this.data.get('tick') || weaponTick.auto)(this)
       ;(this.data.get('rotate') || shipTick.rotateToMouse)(this)
+      ;(this.data.get('tick') || weaponTick.auto)(this)
       if (this.sideAmmo >= 0) {
         weaponTick.reload(this)
       }
@@ -912,7 +851,7 @@ interface PrimaryShell {
     hitpoints
     pos
     weapon
-    card
+    node
     ticks
     maxHitpoints = 0
     equipment
@@ -934,21 +873,26 @@ interface PrimaryShell {
       this.hitpoints = 0
       this.pos = vec2.create()
       this.weapon = null
-      this.card = null
       this.ticks = []
     }
     init() {
       mapToObj(this.data, this)
       this.maxHitpoints = this.hitpoints
       this.mesh = new MeshInstance(this.modelName, this.scale, this.rotation)
+      ;(this.data.get('movement') || shipTick.standard)(this)
+      if (this.weapon) {
+        this.ticks.push(() => {
+          followShip()
+          updateAim()
+        })
+      }
+      ;(this.data.get('rotate') || shipTick.rotateToMouse)(this)
       if (this.weapon) {
         ;(this.data.get('equipment') || traits.singleWeapon)(this)
         this.equipment.setBuiltin(makeWeapon(this.weapon, null, null, null))
       }
-      ;(this.data.get('movement') || shipTick.standard)(this)
-      ;(this.data.get('rotate') || shipTick.rotateToMouse)(this)
+      this.mesh.update()
       this.collider = new CollisionData(this, this.collisionMasks)
-      this.collider.active = true
     }
   }
   let ships = {
@@ -1026,32 +970,28 @@ interface PrimaryShell {
   }
   let cards = [
     {
-      name: 'Bears',
-      clone: true,
-      selfRemoving: true,
-      ship: {
-        kind: 'Bears',
-        weapon: {
-          kind: 'Pewgun',
-          fireRate: 25,
-          projectileData: {
-            speed: 2000,
-            variance: 500,
-            spread: Math.PI * 0.01,
-            lifetime: 2000,
-          },
+      name: 'Pewgun',
+      weapon: {
+        kind: 'Pewgun',
+        ammunition: 24,
+        sideAmmo: 120,
+        fireRate: 75,
+        reloadTime: 900,
+        projectileData: {
+          speed: 11000,
+          variance: 4000,
+          spread: Math.PI * 0.015,
+          lifetime: 300,
         },
       },
     },
     {
       name: 'Dream',
-      clone: true,
-      selfRemoving: true,
       ship: {
         kind: 'Dream',
         weapon: {
           kind: 'Pewgun',
-          fireRate: 50,
+          fireRate: 85,
           projectileData: {
             speed: 4000,
             variance: 1000,
@@ -1063,8 +1003,6 @@ interface PrimaryShell {
     },
     {
       name: 'Smothers',
-      clone: true,
-      selfRemoving: true,
       ship: {
         kind: 'Smothers',
         weapon: {
@@ -1080,8 +1018,6 @@ interface PrimaryShell {
     },
     {
       name: 'Shipshipship',
-      clone: true,
-      selfRemoving: true,
       ship: {
         kind: 'Shipshipship',
         weapon: {
@@ -1097,8 +1033,6 @@ interface PrimaryShell {
     },
     {
       name: 'Wingy',
-      clone: true,
-      selfRemoving: true,
       ship: {
         kind: 'Wingy',
         weapon: {
@@ -1114,8 +1048,6 @@ interface PrimaryShell {
     },
     {
       name: 'Ratarolland',
-      clone: true,
-      selfRemoving: true,
       ship: {
         kind: 'Ratarolland',
         weapon: {
@@ -1129,189 +1061,187 @@ interface PrimaryShell {
         },
       },
     },
-    {
-      name: 'Pewgun',
-      clone: true,
-      selfRemoving: true,
-      weapon: {
-        kind: 'Pewgun',
-        ammunition: 255,
-        sideAmmo: 4096,
-        projectileData: {
-          speed: 11000,
-          variance: 4000,
-          spread: Math.PI * 0.015,
-          lifetime: 300,
-        },
-      },
-    },
   ]
-  let spawnTicks = (function () {
-    let randomShip = function (chance, ShipType, data) {
-      return function () {
-        let spawnShip
-        if (Math.random() < chance) {
-          // dbg('spawning')
-          spawnShip = new ShipType(data)
-          spawnShip.init()
-          spawnShip.pos[0] = ship.pos[0] + (Math.random() - 0.5) * 2000
-          spawnShip.pos[1] = ship.pos[1] + (Math.random() - 0.5) * 2000
-          spawnShip.node = entities.push(spawnShip)
-        }
+  function equipLoadout(index: number) {
+    const card = hand[index]
+    if (!card) return
+    if (card.weapon) {
+      if (!ship || ship.hitpoints <= 0) return
+      ship.equipment.equip(card.weapon)
+      training.equipped = true
+      return
+    }
+    if (ship === card.ship || (ship && ship.hitpoints <= 0)) return
+    const previous = ship
+    ship = card.ship
+    if (previous) {
+      vec2.copy(ship.pos, previous.pos)
+      ship.hitpoints = previous.hitpoints
+      ship.mesh.setFacing(previous.mesh.facing)
+      if (training.equipped) {
+        ship.equipment.equip(hand[0].weapon)
+        if (previous.equipment.active === previous.equipment.builtin) ship.equipment.swap()
       }
     }
-    return {
-      randomBears: randomShip(0.01, ships.Bears, {
-        rotate: shipTick.rotateToShip,
-        collisionMasks: collisionMasks.enemy,
-        movement: function () {},
-      }),
-    }
-  })()
-  let checkForPlayedCard = function () {
-    let i = hand.length
-    while (i--) {
-      if (pressed.get(i)) {
-        lastPlayedIndex = i
-        return hand[i]
-      }
-    }
-    return null
+    ship.mesh.update()
   }
-  let buildCard = function (card) {
-    let cardClone
-    if (
-      card.hasOwnProperty('ship') ||
-      card.hasOwnProperty('weapon') ||
-      card.hasOwnProperty('clone')
-    ) {
-      cardClone = {}
-      copyProps(card, cardClone)
-      if (cardClone.hasOwnProperty('ship')) {
-        cardClone.ship = makeShip(cardClone.ship)
-      } else if (cardClone.weapon) {
-        cardClone.weapon = makeWeapon(cardClone.weapon, null, null, null)
-        cardClone.weapon.card = cardClone
-      }
-      return cardClone
-    }
-    return card
-  }
-  let playCard = function (card) {
-    let oldShip
-    if (card.hasOwnProperty('ship')) {
-      oldShip = ship
-      ship = card.ship
-      if (card.selfRemoving) {
-        ship.card = card
-      }
-      if (oldShip !== null) {
-        vec2.copy(ship.pos, oldShip.pos)
-        ship.mesh.setRotation(oldShip.mesh.rotation)
-        // mat3.copy(ship.transform, oldShip.transform)
-        if (oldShip.equipment) {
-          oldShip.equipment.dump(ship)
-        }
-        if (oldShip.card) {
-          if (card.hasOwnProperty('uses')) {
-            hand.push(oldShip.card)
-          } else {
-            hand[lastPlayedIndex] = oldShip.card
-          }
-        }
-      } else {
-        vec2.set(ship.pos, 0, 0)
-        if (!card.hasOwnProperty('uses')) {
-          hand.splice(lastPlayedIndex, 1)
-        }
-      }
-    } else if (card.hasOwnProperty('weapon')) {
-      if (ship) ship.equipment.equip(card.weapon)
-      if (!card.hasOwnProperty('uses')) {
-        hand.splice(lastPlayedIndex, 1)
-      }
-    }
-    if ((!card.hasOwnProperty('uses') || card.uses === 0) && !card.hasOwnProperty('selfRemoving')) {
-      discarded.push(card)
-      hand.splice(lastPlayedIndex, 1)
-    } else if (card.hasOwnProperty('uses')) {
-      card.uses--
-    } else {
-    }
-  }
-  let activeTick = null
-  let mdiff = [0, 0]
-  let arena = function () {
-    let entity
-    let played = checkForPlayedCard()
-    let spawner
-    // vec2.transformMat3(temp, ship.pos, camera)
 
-    if (played !== null) {
-      playCard(played)
+  function resetRun() {
+    entities.clear()
+    bullets.clear()
+    colliders.clear()
+    const selected = ship ? hand.findIndex((card) => card.ship === ship) : -1
+    ship = null
+    wave = 0
+    defeated = 0
+    remainingToSpawn = 0
+    incoming = null
+    waveClearedAt = null
+    hitUntil = 0
+    resetControls()
+    hand = cards.map((card) => ({
+      name: card.name,
+      ship: card.ship ? makeShip(card.ship) : undefined,
+      weapon: card.weapon ? makeWeapon(card.weapon, null, null, null) : undefined,
+    }))
+    if (selected > 0) {
+      equipLoadout(selected)
+      if (training.equipped) equipLoadout(0)
+      followShip()
     }
+  }
 
+  function beginWave() {
+    wave++
+    remainingToSpawn = Math.min(12, wave + 2)
+    nextSpawnAt = now + (wave === 1 ? 1250 : 600)
+    spawnAngle = Math.random() * Math.PI * 2
+    waveClearedAt = null
+  }
+
+  function chasePlayer(enemy: Ship, enemies: Ship[]) {
+    const dx = ship.pos[0] - enemy.pos[0]
+    const dy = ship.pos[1] - enemy.pos[1]
+    const distance = Math.hypot(dx, dy)
+    const contactRange = 55 + ship.scale * 0.2
+    if (distance > contactRange) {
+      const step = Math.min(distance - contactRange + 1, enemy.movementSpeed * frameTime)
+      enemy.pos[0] += (dx / distance) * step
+      enemy.pos[1] += (dy / distance) * step
+    } else if (now >= hitUntil) {
+      ship.hitpoints = Math.max(0, ship.hitpoints - 45)
+      hitUntil = now + 900
+      if (ship.hitpoints === 0) resetControls()
+    }
+    for (const neighbor of enemies) {
+      if (neighbor === enemy) continue
+      const x = enemy.pos[0] - neighbor.pos[0]
+      const y = enemy.pos[1] - neighbor.pos[1]
+      const separation = Math.hypot(x, y)
+      if (separation === 0 || separation >= 95) continue
+      const push = Math.min(2, (95 - separation) / 2) / separation
+      enemy.pos[0] += x * push
+      enemy.pos[1] += y * push
+    }
+    enemy.mesh.setRotation(Math.atan2(dy, dx) - Math.PI * 0.5)
+    enemy.mesh.update()
+  }
+
+  function updateWave(enemies: Ship[]) {
+    if (!wave) {
+      if (training.moved && training.fired) beginWave()
+      return
+    }
+    if (waveClearedAt !== null) {
+      if (now >= waveClearedAt + 2600) beginWave()
+      return
+    }
+    if (incoming) {
+      const blocked =
+        vec2.squaredDistance(incoming.pos, ship.pos) < 240 ** 2 ||
+        enemies.some((enemy) => vec2.squaredDistance(incoming.pos, enemy.pos) < 135 ** 2)
+      if (blocked) {
+        incoming = null
+        nextSpawnAt = now
+      } else if (now >= incoming.arrivesAt) {
+        const enemy = new ships.Bears({
+          collisionMasks: collisionMasks.enemy,
+          hitpoints: wave < 3 ? 2 : 3,
+          movementSpeed: Math.min(840, 410 + wave * 50),
+          movement: () => {},
+          rotate: () => {},
+        })
+        enemy.init()
+        vec2.copy(enemy.pos, incoming.pos)
+        enemy.node = entities.push(enemy)
+        enemy.collider.active = true
+        enemies.push(enemy)
+        remainingToSpawn--
+        nextSpawnAt = now + Math.max(240, 850 - wave * 70)
+        incoming = null
+      }
+      return
+    }
+    if (remainingToSpawn && entities.length < maxEnemies && now >= nextSpawnAt) {
+      const horizontal = Math.cos(spawnAngle)
+      const vertical = Math.sin(spawnAngle)
+      const rx = Math.max(330, Math.min(1200, (width / 2 - 55) / zoom))
+      const ry = Math.max(330, Math.min(900, (height / 2 - 90) / zoom))
+      incoming = {
+        pos: vec2.fromValues(ship.pos[0] + horizontal * rx, ship.pos[1] + vertical * ry),
+        arrivesAt: now + spawnWarning,
+      }
+      spawnAngle += Math.PI * (3 - Math.sqrt(5))
+    } else if (!remainingToSpawn && entities.length === 0) {
+      waveClearedAt = now
+      ship.hitpoints = Math.min(ship.maxHitpoints, ship.hitpoints + 90)
+      const pewgun = hand[0].weapon
+      pewgun.sideAmmo = Math.min(120, pewgun.sideAmmo + 24)
+    }
+  }
+
+  const mdiff = vec2.create()
+  function updateAim() {
+    mp[0] = pointer.x - width / 2
+    mp[1] = height / 2 - pointer.y
+    vec3.transformMat4(mp, mp, icamera)
     vec2.subtract(mdiff, mp, ship.pos)
     mdiff[0] = -mdiff[0]
-    if (mdiff[0] !== 0 || mdiff[1] !== 0) vec2.normalize(mn, mdiff)
-    /* newMA = Math.atan2(mp[1] - ship.pos[1], mp[0] - ship.pos[0]) - Math.PI * 0.5
-    if (newMA !== ma) {
-      ma = newMA
+    if (mdiff[0] || mdiff[1]) vec2.normalize(mn, mdiff)
+  }
 
-      // rotated = true
-    } else {
-      // rotated = false
-    } */
+  function followShip() {
+    if (!ship) return
+    camera[12] = -ship.pos[0] * zoom
+    camera[13] = -ship.pos[1] * zoom
+    mat4.invert(icamera, camera)
+  }
+
+  function arena() {
+    for (let index = 0; index < hand.length; index++) {
+      if (pressed.get(index)) equipLoadout(index)
+    }
+    if (!ship || ship.hitpoints <= 0) return
+
+    // Move first so aiming and muzzle direction use the current frame's camera.
     doTicks(ship)
-    // ship.mesh.update()
-    while (true) {
-      spawner = spawners.next()
-      if (spawner === null) {
-        break
-      }
-      spawner()
+    const enemies: Ship[] = entities.toArray()
+    updateWave(enemies)
+    for (const enemy of enemies) {
+      chasePlayer(enemy, enemies)
+      if (ship.hitpoints <= 0) return
     }
-    while (true) {
-      entity = entities.next()
-      if (entity === null) {
-        break
+
+    let bullet
+    while ((bullet = bullets.next()) !== null) {
+      if (bullet.killOn <= now) {
+        bullets.removeCurrent()
+        continue
       }
-      doTicks(entity)
-      if (!entity.mesh) {
-        console.log(entity)
-      }
-      entity.mesh.update()
-    }
-    while (true) {
-      entity = bullets.next()
-      if (entity === null) {
-        break
-      }
-      entity.collision(entity)
-    }
-    while (true) {
-      entity = bullets.next()
-      if (entity === null) {
-        break
-      }
-      doTicks(entity)
+      behaviors.moveForward(bullet)
+      bullet.collision(bullet)
     }
   }
-  let shipWaiting = function () {
-    let played = checkForPlayedCard()
-    if (played !== null) {
-      if (played.hasOwnProperty('ship')) {
-        // while waiting for a ship to be played, only let ships get played
-        activeTick = arena
-        dbg('played a card')
-        playCard(played)
-        spawners.push(spawnTicks.randomBears)
-      }
-    }
-  }
-  // let temp = vec2.create()
-  // let rotated = false
-  activeTick = shipWaiting
 
   let camera = mat4.create()
   let icamera = mat4.create()
@@ -1344,8 +1274,10 @@ interface PrimaryShell {
     previousFrameTime = timestamp
     while (accumulatedTime >= frameMsTime) {
       accumulatedTime -= frameMsTime
-      now = frame++ * frameMsTime
-      activeTick()
+      if (!dbgActive && !guideOpen) {
+        now = frame++ * frameMsTime
+        arena()
+      }
       resetInput()
     }
   }
@@ -1407,53 +1339,6 @@ interface PrimaryShell {
       }
     }
   }()) */
-  let inTri = (function () {
-    let v0 = vec2.create()
-    let v1 = vec2.create()
-    let v2 = vec2.create()
-    return function (p, a, b, c) {
-      let dot00, dot01, dot02, dot11, dot12, invDenom, u, v
-      // Compute vectors
-      vec2.subtract(v0, c, a)
-      vec2.subtract(v1, b, a)
-      vec2.subtract(v2, p, a)
-
-      // Compute dot products
-      dot00 = vec2.dot(v0, v0)
-      dot01 = vec2.dot(v0, v1)
-      dot02 = vec2.dot(v0, v2)
-      dot11 = vec2.dot(v1, v1)
-      dot12 = vec2.dot(v1, v2)
-
-      // Compute barycentric coordinates
-      invDenom = 1 / (dot00 * dot11 - dot01 * dot01)
-      u = (dot11 * dot02 - dot01 * dot12) * invDenom
-      v = (dot00 * dot12 - dot01 * dot02) * invDenom
-
-      // Check if point is in triangle
-      return u >= 0 && v >= 0 && u + v < 1
-    }
-  })()
-  let pointCollide = (function () {
-    let a = vec2.create()
-    let b = vec2.create()
-    let c = vec2.create()
-    return function (point, model, parent) {
-      let i = model.length
-      while (i - 3 >= 0) {
-        i = i - 3
-        vec2.add(a, model[i], parent.pos)
-        vec2.add(b, model[i + 1], parent.pos)
-        vec2.add(c, model[i + 2], parent.pos)
-
-        if (inTri(point, a, b, c)) {
-          return true
-        }
-      }
-      return false
-    }
-  })()
-
   let width = 0
   let height = 0
   let density = 1
@@ -1608,7 +1493,6 @@ interface PrimaryShell {
   let cursorPos = 0
   let cursorY = 0
   let lastKeyPress = 0
-  let lineHeight = 10
   let cursorLeft = 0
   let cursorWidth = 0
   let stale = true
@@ -3480,152 +3364,554 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
     }
   })()
   makeShell(dbgStdin, dbgStdout, dbgStdout, null, null, true, true, true)
-  dbg('Hi!')
 
-  let promptTick = () => {
-    if (dbgActive && (Date.now() - lastKeyPress) % 1000 < 500) {
-      // dbg(ctx.measureText(typed.substring(0, cursorPos)), height - 60, 4, 10)
-      let oldfill = ctx.fillStyle
-      ctx.fillStyle = 'rgb(128, 128, 128)'
-      if (stale) {
-        cursorLeft = ctx.measureText(dbgProg.prompt + dbgPrompt.substring(0, cursorPos)).width
-        cursorWidth = ctx.measureText(
-          cursorPos < dbgPrompt.length ? dbgPrompt[cursorPos] : 'M',
-        ).width
-        stale = false
-      }
-      ctx.fillRect(10 + cursorLeft, height - 58 - lineHeight * cursorY, cursorWidth, 11)
-      ctx.fillStyle = oldfill
-    }
+  const colors = {
+    background: '#091219',
+    panel: '#101f29',
+    hover: '#18343b',
+    border: '#314752',
+    text: '#edf5f3',
+    dim: '#a7bdc6',
+    mint: '#79f0ce',
+    coral: '#ff8c83',
+    amber: '#ffcf83',
+  }
+  const pointer = { x: -1, y: -1 }
+  const buttons: { x: number; y: number; w: number; h: number; action: () => void }[] = []
+  const margin = () => (width < 620 ? 12 : 24)
+  const guides = [
+    ['WASD', 'Move your ship.'],
+    ['Mouse / LMB', 'Aim and hold to fire. Keep away from red ships.'],
+    ['2  3  Z  X  C', 'Change hull. Your damage and Pewgun carry over.'],
+    ['1 / R', 'Equip Pewgun. Press R to reload after firing.'],
+    ['Q', 'Switch between Pewgun and your built-in gun.'],
+    ['Enter / `', 'Open the shell. Esc returns to the arena.'],
+  ]
+
+  function label(
+    value: string,
+    x: number,
+    y: number,
+    size = 12,
+    color = colors.text,
+    max?: number,
+  ) {
+    ctx.fillStyle = color
+    ctx.font = `${size}px ui-monospace, Consolas, monospace`
+    if (max === undefined) ctx.fillText(value, x, y)
+    else ctx.fillText(value, x, y, max)
   }
 
-  let renderTick = function () {
-    let entity
-    let i
-    // let renderStart = pnow()
-    ctx.strokeStyle = 'white'
-    ctx.fillStyle = '#202020'
-    ctx.fillRect(-width, -height, width * 2, height * 2)
-    if (ship && pointCollide(mp, ship.mesh.mesh, ship)) {
-      ctx.fillStyle = 'purple'
-    } else {
-      ctx.fillStyle = 'green'
-    }
-    if (ship) render(ship.mesh.mesh, ship)
-    ctx.fillStyle = 'red'
-    /* i = entities.length
-    while (i--) {
-      e = entities[i]
-      !removed[i] && render(models.triangle, e, e.transform)
-    } */
-    while (true) {
-      entity = entities.next()
-      if (entity === null) {
-        break
-      }
-      render(entity.mesh.mesh, entity)
-    }
-    while (true) {
-      entity = bullets.next()
-      if (entity === null) {
-        break
-      }
-      render(entity.mesh.mesh, entity)
-    }
-    ctx.fillStyle = 'blue'
-    // ship && ship.weapon && render(ship.weapon.mesh.mesh, ship.weapon)
-    if (ship && ship.equipment) {
-      if (ship.equipment.weapons) {
-        i = ship.equipment.weapons.length
-        while (i--) {
-          render(ship.equipment.weapons[i].mesh.mesh, ship.equipment.weapons[i])
-        }
-      }
-    }
+  function heading(value: string, x: number, y: number, size: number) {
+    ctx.fillStyle = colors.text
+    ctx.font = `700 ${size}px system-ui, sans-serif`
+    ctx.fillText(value, x, y)
+  }
 
-    ctx.fillStyle = 'cyan'
-    while (true) {
-      entity = particles.next()
-      if (entity === null) {
-        break
-      }
-      doTicks(entity)
-      render(entity.mesh.mesh, entity)
-    }
+  function box(
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    fill = colors.panel,
+    stroke = colors.border,
+  ) {
+    ctx.fillStyle = fill
+    ctx.fillRect(x, y, w, h)
+    ctx.strokeStyle = stroke
+    ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1)
+  }
 
+  function contains(bounds: { x: number; y: number; w: number; h: number }) {
+    return (
+      pointer.x >= bounds.x &&
+      pointer.x < bounds.x + bounds.w &&
+      pointer.y >= bounds.y &&
+      pointer.y < bounds.y + bounds.h
+    )
+  }
+
+  function button(x: number, y: number, w: number, h: number, action: () => void, active = false) {
+    const bounds = { x, y, w, h, action }
+    buttons.push(bounds)
+    const hover = contains(bounds)
+    box(
+      x,
+      y,
+      w,
+      h,
+      hover || active ? colors.hover : colors.panel,
+      hover || active ? colors.mint : colors.border,
+    )
+  }
+
+  function key(value: string, x: number, y: number, w: number) {
+    box(x, y, w, 22, colors.background)
+    ctx.textAlign = 'center'
+    label(value, x + w / 2, y + 15, 11, colors.mint)
+    ctx.textAlign = 'left'
+  }
+
+  const modelSizes = Object.fromEntries(
+    Object.entries(models).map(([name, points]) => [
+      name,
+      Math.max(...points.map(([x, y]) => Math.hypot(x, y))),
+    ]),
+  )
+
+  function drawIcon(modelName: string, x: number, y: number, size: number, angle = 0) {
     ctx.save()
-    ctx.setTransform(density, 0, 0, density, 0, 0)
-    ctx.fillStyle = 'white'
-    i = hand.length
-    while (i--) {
-      ctx.fillText(
-        (boundKeys.has(i) ? boundKeys.get(i) : '[unset]') + ': ' + hand[i].name,
-        75 + 125 * i,
-        height - 20,
-        100,
-      )
+    ctx.translate(x, y)
+    ctx.rotate(angle)
+    const model = models[modelName]
+    size /= modelSizes[modelName]
+    ctx.beginPath()
+    for (let i = 0; i < model.length; i += 3) {
+      ctx.moveTo(model[i][0] * size, -model[i][1] * size)
+      ctx.lineTo(model[i + 1][0] * size, -model[i + 1][1] * size)
+      ctx.lineTo(model[i + 2][0] * size, -model[i + 2][1] * size)
+      ctx.closePath()
     }
-    let n = Date.now()
-    let life = 5000
-    ctx.globalAlpha = 1
-    ctx.font = '10px monospace'
-    if (dbgProg?.tick) {
-      dbgProg.tick()
-    } else if (dbgProg) {
-      promptTick()
+    ctx.fillStyle = '#21494b'
+    ctx.strokeStyle = colors.mint
+    ctx.fill()
+    ctx.stroke()
+    ctx.restore()
+  }
+
+  function drawBackdrop() {
+    ctx.fillStyle = colors.background
+    ctx.fillRect(0, 0, width, height)
+    const step = 44
+    const ox = (width / 2 + camera[12]) % step
+    const oy = (height / 2 - camera[13]) % step
+    ctx.strokeStyle = '#172731'
+    ctx.beginPath()
+    for (let x = ox; x < width; x += step) {
+      ctx.moveTo(Math.round(x) + 0.5, 0)
+      ctx.lineTo(Math.round(x) + 0.5, height)
     }
-    let promptLength = 0
-    if (dbgActive && dbgProg?.showPrompt) {
-      promptLength = 1
-      let y = height - 40 - 1 * lineHeight
-      ctx.fillText(dbgProg.prompt + dbgPrompt, 10, y)
+    for (let y = oy; y < height; y += step) {
+      ctx.moveTo(0, Math.round(y) + 0.5)
+      ctx.lineTo(width, Math.round(y) + 0.5)
     }
-    i = dbgLog.length
-    while (i--) {
-      let age = 0
-      if (dbgActive || i >= dbgTimes.length) {
-        age = 1
-      } else {
-        age = (n - dbgTimes[i]) / life
+    ctx.stroke()
+    const glow = ctx.createRadialGradient(
+      width / 2,
+      height / 2,
+      0,
+      width / 2,
+      height / 2,
+      Math.max(1, Math.hypot(width, height) / 2),
+    )
+    glow.addColorStop(0, 'rgba(18, 53, 59, .25)')
+    glow.addColorStop(1, 'rgba(4, 10, 16, .64)')
+    ctx.fillStyle = glow
+    ctx.fillRect(0, 0, width, height)
+  }
+
+  function drawThreatMarker(pos: vec2) {
+    const x = pos[0] * zoom + camera[12]
+    const y = pos[1] * zoom + camera[13]
+    if (Math.abs(x) < width / 2 - 25 && Math.abs(y) < height / 2 - 25) return
+    const factor = Math.min((width / 2 - 15) / Math.abs(x), (height / 2 - 15) / Math.abs(y))
+    ctx.save()
+    ctx.translate(x * factor, y * factor)
+    ctx.rotate(Math.atan2(y, x))
+    ctx.fillStyle = colors.coral
+    ctx.beginPath()
+    ctx.moveTo(5, 0)
+    ctx.lineTo(-5, 4)
+    ctx.lineTo(-5, -4)
+    ctx.fill()
+    ctx.restore()
+  }
+
+  function drawWorld() {
+    ctx.save()
+    ctx.translate(width / 2, height / 2)
+    ctx.scale(1, -1)
+    ctx.lineWidth = 0.8
+    if (incoming) {
+      const x = incoming.pos[0] * zoom + camera[12]
+      const y = incoming.pos[1] * zoom + camera[13]
+      const progress = 1 - (incoming.arrivesAt - now) / spawnWarning
+      ctx.fillStyle = '#ff8c8322'
+      ctx.strokeStyle = colors.coral
+      ctx.beginPath()
+      ctx.arc(x, y, 24 - 9 * progress, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.stroke()
+      ctx.strokeRect(x - 3, y - 3, 6, 6)
+      drawThreatMarker(incoming.pos)
+    }
+
+    let entity
+    while ((entity = entities.next()) !== null) {
+      ctx.fillStyle = entity.hitpoints < entity.maxHitpoints ? '#974a50' : '#5b303b'
+      ctx.strokeStyle = colors.coral
+      render(entity.mesh.mesh, entity)
+      drawThreatMarker(entity.pos)
+      if (entity.hitpoints < entity.maxHitpoints) {
+        const x = entity.pos[0] * zoom + camera[12] - 12
+        const y = entity.pos[1] * zoom + camera[13] - 31
+        ctx.fillStyle = colors.border
+        ctx.fillRect(x, y, 24, 2)
+        ctx.fillStyle = colors.coral
+        ctx.fillRect(x, y, (24 * entity.hitpoints) / entity.maxHitpoints, 2)
       }
-      if (!dbgActive && age > 0.5) {
-        if (age > 1) {
-          break
-        }
-        ctx.globalAlpha = 1 - (age - 0.5) * 2
-      }
-      // add 1 to the row to offset from prompt line
-      let y = height - 40 - (dbgLog.length - i + promptLength) * lineHeight
-      ctx.fillText(dbgLog[i], 10, y)
-      if (y < 0) {
-        break
-      }
+    }
+
+    ctx.fillStyle = colors.amber
+    ctx.strokeStyle = '#ffe2b7'
+    while ((entity = bullets.next()) !== null) render(entity.mesh.mesh, entity)
+
+    if (ship) {
+      ctx.fillStyle = ship.hitpoints <= 0 ? '#342d37' : '#244b4d'
+      ctx.strokeStyle = now < hitUntil ? colors.coral : colors.mint
+      render(ship.mesh.mesh, ship)
+      const weapon = ship.equipment.active
+      ctx.fillStyle = weapon === ship.equipment.builtin ? '#89b7c0' : colors.amber
+      render(weapon.mesh.mesh, weapon)
     }
     ctx.restore()
   }
+
+  function drawLaunch() {
+    const short = height < 520
+    const wide = width >= 740 || (short && width >= 570)
+    const w = Math.min(width - margin() * 2, wide ? 1000 : 430)
+    const x = (width - w) / 2
+    const rosterWidth = wide ? Math.min(380, w * 0.43) : w
+    const rosterX = wide ? x + w - rosterWidth : x
+    const rowHeight = short ? 33 : wide ? 50 : 39
+    const rosterHeight = 56 + rowHeight * 5
+    const introHeight = wide ? 0 : short ? 135 : 189
+    const y = Math.max(52, (height - (wide && !short ? 396 : introHeight + rosterHeight)) / 2)
+    const rosterY = y + introHeight
+    const large = wide && !short
+
+    label('FLIGHT TRAINING', x, y + 17, 12, colors.mint)
+    heading('ArenaSH', x, y + (large ? 94 : short ? 64 : 76), large ? 78 : short ? 48 : 58)
+    label('Pilot a ship. Clear waves.', x, y + (large ? 131 : short ? 91 : 111), 15, colors.text)
+    label(
+      'Try commands in the built-in shell.',
+      x,
+      y + (large ? 156 : short ? 113 : 132),
+      13,
+      colors.dim,
+    )
+    if (large) {
+      const cx = x + (w - rosterWidth - 40) / 2
+      const cy = y + 278
+      ctx.strokeStyle = colors.border
+      ctx.beginPath()
+      ctx.arc(cx, cy, 87, 0, Math.PI * 2)
+      ctx.moveTo(cx + 65, cy)
+      ctx.arc(cx, cy, 65, 0, Math.PI * 2)
+      ctx.moveTo(cx - 101, cy)
+      ctx.lineTo(cx + 101, cy)
+      ctx.moveTo(cx, cy - 101)
+      ctx.lineTo(cx, cy + 101)
+      ctx.stroke()
+      drawIcon('dream', cx, cy, 68, 0.62)
+    }
+
+    box(rosterX, rosterY, rosterWidth, rosterHeight)
+    label('SELECT A SHIP', rosterX + 18, rosterY + 30, 13, colors.mint)
+    const descriptions = ['Fast fire', 'Fastest hull', 'Wide spread', '', '']
+    for (let i = 1; i < hand.length; i++) {
+      const card = hand[i]
+      const rowY = rosterY + 45 + (i - 1) * rowHeight
+      button(rosterX + 10, rowY, rosterWidth - 20, rowHeight - 5, () => equipLoadout(i))
+      key(boundKeys.get(i).toUpperCase(), rosterX + 20, rowY + (rowHeight - 27) / 2, 24)
+      drawIcon(card.ship.modelName, rosterX + 65, rowY + (rowHeight - 5) / 2, 11)
+      label(card.name, rosterX + 87, rowY + (rowHeight - 5) / 2 + 5, 13)
+      if (rosterWidth >= 275 && descriptions[i - 1]) {
+        ctx.textAlign = 'right'
+        label(
+          descriptions[i - 1],
+          rosterX + rosterWidth - 22,
+          rowY + (rowHeight - 5) / 2 + 5,
+          11,
+          colors.dim,
+        )
+        ctx.textAlign = 'left'
+      }
+    }
+  }
+
+  function drawActions() {
+    const m = margin()
+    button(width - m - 154, m, 76, 34, openShell)
+    label('↵ Shell', width - m - 144, m + 22, 12)
+    button(width - m - 70, m, 70, 34, toggleGuide, guideOpen)
+    label('F1 Help', width - m - 63, m + 22, 12)
+  }
+
+  function drawHud() {
+    const m = margin()
+    const compact = width < 880
+    const waveWidth = 172
+    const vitalsWidth = width < 540 ? 212 : 314
+    const top = compact ? m + 44 : m
+    const waveFitsBeside = width >= vitalsWidth + waveWidth + m * 2 + 8
+    const weapon = ship.equipment.active as Weapon
+    box(m, top, vitalsWidth, 89)
+    label('HULL', m + 12, top + 21, 11, colors.dim)
+    const hull = Math.round((100 * ship.hitpoints) / ship.maxHitpoints)
+    label(`${hull}%`, m + 12, top + 51, 21, hull > 35 ? colors.mint : colors.coral)
+    ctx.fillStyle = colors.border
+    ctx.fillRect(m + 12, top + 64, 79, 4)
+    ctx.fillStyle = hull > 35 ? colors.mint : colors.coral
+    ctx.fillRect(m + 12, top + 64, (79 * hull) / 100, 4)
+    label(
+      weapon === ship.equipment.builtin ? 'BUILT-IN' : 'PEWGUN',
+      m + 112,
+      top + 21,
+      11,
+      colors.dim,
+    )
+    const ammo = weapon.ammunition < 0 ? '∞' : `${weapon.ammunition} / ${weapon.sideAmmo}`
+    label(
+      weapon.reloading ? 'RELOADING' : ammo,
+      m + 112,
+      top + 51,
+      weapon.reloading ? 15 : 21,
+      colors.text,
+      vitalsWidth - 124,
+    )
+    if (weapon.reloading) {
+      ctx.fillStyle = colors.amber
+      ctx.fillRect(m + 112, top + 64, 90 * (1 - (weapon.reloadEnd - now) / weapon.reloadTime), 4)
+    } else if (weapon.ammunition === 0 && weapon.sideAmmo > 0) {
+      label('R  Reload', m + 112, top + 72, 11, colors.amber)
+    }
+    const waveX = !compact ? width / 2 - waveWidth / 2 : waveFitsBeside ? m + vitalsWidth + 8 : m
+    const waveY = !compact || waveFitsBeside ? top : top + 97
+    box(waveX, waveY, waveWidth, 60)
+    label(
+      wave ? `WAVE ${String(wave).padStart(2, '0')}` : 'PRACTICE',
+      waveX + 12,
+      waveY + 23,
+      13,
+      colors.mint,
+    )
+    label(
+      waveClearedAt !== null
+        ? 'Repairs · next wave'
+        : wave
+          ? `${remainingToSpawn + entities.length} left  /  ${defeated} down`
+          : 'Fly and fire to start',
+      waveX + 12,
+      waveY + 43,
+      11,
+      colors.dim,
+    )
+  }
+
+  function drawLoadout() {
+    const m = margin()
+    const narrow = width < 620
+    const columns = narrow ? 3 : hand.length
+    const gap = 6
+    const cardWidth = Math.min(136, (width - m * 2 - gap * (columns - 1)) / columns)
+    const rowHeight = narrow ? 36 : 49
+    const stripWidth = columns * cardWidth + (columns - 1) * gap
+    const x = (width - stripWidth) / 2
+    const y = height - m - (narrow ? 2 * rowHeight + gap : rowHeight)
+    label('LOADOUT', x, y - 9, 11, colors.dim)
+    for (let i = 0; i < hand.length; i++) {
+      const card = hand[i]
+      const active = card.ship === ship || card.weapon === ship.equipment.active
+      const cardX = x + (i % columns) * (cardWidth + gap)
+      const cardY = y + Math.floor(i / columns) * (rowHeight + gap)
+      button(cardX, cardY, cardWidth, rowHeight, () => equipLoadout(i), active)
+      key(boundKeys.get(i).toUpperCase(), cardX + 6, cardY + (rowHeight - 22) / 2, 20)
+      label(
+        card.name,
+        cardX + 33,
+        cardY + rowHeight / 2 + 4,
+        12,
+        active ? colors.mint : colors.text,
+        cardWidth - 39,
+      )
+    }
+    return y
+  }
+
+  function drawTraining(y: number) {
+    let title: string
+    let hint: string
+    if (!training.moved || !training.fired) {
+      title = 'Fly and fire'
+      hint = 'Move with WASD. Aim and hold left click to fire.'
+    } else if (!training.equipped) {
+      title = 'Equip Pewgun'
+      hint = 'Press 1 or click Pewgun in the loadout.'
+    } else if (!training.reloaded) {
+      title = 'Reload Pewgun'
+      hint = 'Fire a few rounds with Pewgun, then press R.'
+    } else if (!training.shell) {
+      title = 'Try the shell'
+      hint = 'Press Enter. Try ls, then Esc to return.'
+    } else {
+      return
+    }
+
+    const w = Math.min(436, width - margin() * 2)
+    const x = (width - w) / 2
+    box(x, y - 79, w, 58)
+    ctx.fillStyle = colors.mint
+    ctx.fillRect(x, y - 79, 3, 58)
+    label(title, x + 14, y - 55, 15, colors.mint)
+    label(hint, x + 14, y - 36, 12, colors.text, w - 28)
+  }
+
+  function modal(w: number, h: number) {
+    ctx.fillStyle = '#030a10b8'
+    ctx.fillRect(0, 0, width, height)
+    const x = (width - w) / 2
+    const y = (height - h) / 2
+    box(x, y, w, h)
+    return { x, y }
+  }
+
+  function drawGuide() {
+    const w = Math.min(548, width - margin() * 2)
+    const row = height < 460 ? 30 : 35
+    const h = row * guides.length + 155
+    const { x, y } = modal(w, h)
+    heading('Field guide', x + 20, y + 36, 28)
+    label(ship ? 'Arena paused' : 'Flight and shell controls', x + 20, y + 58, 12, colors.dim)
+    const split = w < 440 ? 104 : 132
+    for (let i = 0; i < guides.length; i++) {
+      const rowY = y + 88 + i * row
+      label(guides[i][0], x + 20, rowY, 12, colors.mint)
+      label(guides[i][1], x + split, rowY, 12, colors.text, w - split - 14)
+    }
+    label(
+      'Red rings mark incoming ships. Clear a wave to repair.',
+      x + 20,
+      y + h - 62,
+      12,
+      colors.dim,
+      w - 40,
+    )
+    button(x + 20, y + h - 45, 116, 30, toggleGuide)
+    label('Esc  Close', x + 34, y + h - 25, 12)
+  }
+
+  function drawDebrief() {
+    const w = Math.min(410, width - margin() * 2)
+    const { x, y } = modal(w, 183)
+    label('HULL LOST', x + 20, y + 29, 12, colors.coral)
+    heading('Run ended', x + 20, y + 69, 32)
+    label(`Wave ${wave}  /  ${defeated} ships defeated`, x + 20, y + 97, 13, colors.dim)
+    button(x + 20, y + 120, 153, 39, resetRun, true)
+    label('R  Fly again', x + 36, y + 144, 13)
+  }
+
+  function drawTerminal() {
+    const w = Math.min(980, width - margin() * 2)
+    const h = Math.min(550, height - margin() * 2)
+    const { x, y } = modal(w, h)
+    label('ARENA SHELL', x + 16, y + 26, 13, colors.mint)
+    button(x + w - 93, y + 8, 81, 28, closeShell)
+    label('Esc Close', x + w - 85, y + 27, 12)
+    label('Try ls, echo hello | cat, or save.', x + 16, y + 53, 12, colors.dim, w - 32)
+    const bodyX = x + 16
+    const bodyY = y + 68
+    const line = dbgProg?.buffer ? Math.max(8, Math.min(16, Math.floor((h - 86) / 24))) : 16
+    const fontSize = Math.min(13, line - 2)
+    const lastY = y + h - 17
+    ctx.save()
+    ctx.beginPath()
+    ctx.rect(bodyX, bodyY, w - 32, y + h - 12 - bodyY)
+    ctx.clip()
+    const showPrompt = dbgProg?.showPrompt
+    const prefix = showPrompt ? dbgProg.prompt : ''
+    if (showPrompt) label(prefix + dbgPrompt, bodyX, lastY, fontSize)
+    if ((showPrompt || dbgProg?.buffer) && (Date.now() - lastKeyPress) % 1000 < 500) {
+      ctx.font = `${fontSize}px ui-monospace, Consolas, monospace`
+      if (stale) {
+        cursorLeft = ctx.measureText(prefix + dbgPrompt.substring(0, cursorPos)).width
+        cursorWidth = ctx.measureText('M').width
+        stale = false
+      }
+      ctx.fillStyle = colors.mint
+      // In the editor, cursorY is one-based from the bottom of its buffer.
+      const cursorLine = showPrompt ? 0 : Math.max(0, cursorY - 1)
+      ctx.fillRect(bodyX + cursorLeft, lastY - cursorLine * line + 2, cursorWidth, 1)
+    }
+    let rowY = lastY - (showPrompt ? line : 0)
+    for (let i = dbgLog.length - 1; i >= 0 && rowY >= bodyY; i--, rowY -= line) {
+      label(dbgLog[i], bodyX, rowY, fontSize, colors.dim)
+    }
+    ctx.restore()
+  }
+
+  function renderTick() {
+    ctx.setTransform(density, 0, 0, density, 0, 0)
+    ctx.lineWidth = 1
+    buttons.length = 0
+    drawBackdrop()
+    drawWorld()
+    if (dbgActive) {
+      drawTerminal()
+    } else if (guideOpen) {
+      drawGuide()
+    } else if (!ship) {
+      drawLaunch()
+      drawActions()
+    } else if (ship.hitpoints <= 0) {
+      drawHud()
+      drawDebrief()
+      drawActions()
+    } else {
+      drawHud()
+      const loadoutTop = drawLoadout()
+      drawTraining(loadoutTop)
+      drawActions()
+    }
+    canvas.style.cursor = buttons.some(contains) ? 'pointer' : ''
+  }
+
   function coreTick(timestamp: number) {
     requestAnimationFrame(coreTick)
     gameTick(timestamp)
     renderTick()
   }
-  let startGame = function () {
-    let rawHand = [cards[6], cards[1], cards[2], cards[3], cards[4], cards[5]]
-    requestAnimationFrame(coreTick)
-    // gameLoopTimer = setInterval(gameTick, 1000 / framerate)
 
-    hand = rawHand.map(buildCard)
-    // particles.push(new effects.Cursor())
-    // ctx.font = '20pt Arial'
-    ctx.font = '20pt monospace'
-    ctx.lineWidth = 1 / 3
+  function resetControls() {
+    held.clear()
+    resetInput()
+  }
+
+  function openShell() {
+    resetControls()
+    guideOpen = false
+    training.shell = true
+    dbgActive = true
+    lastKeyPress = Date.now()
+    stale = true
+  }
+
+  function closeShell() {
+    dbgActive = false
+    resetControls()
+  }
+
+  function toggleGuide() {
+    resetControls()
+    guideOpen = !guideOpen
   }
 
   canvas.addEventListener(
     'mousemove',
     function (e) {
-      mp[0] = e.clientX - width / 2
-      mp[1] = -e.clientY + height / 2
-      vec3.transformMat4(mp, mp, icamera)
+      pointer.x = e.clientX
+      pointer.y = e.clientY
       e.preventDefault()
     },
     false,
@@ -3633,7 +3919,17 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
   canvas.addEventListener(
     'mousedown',
     function (e) {
-      if (dbgActive) return
+      pointer.x = e.clientX
+      pointer.y = e.clientY
+      if (e.button === 0) {
+        const target = buttons.find(contains)
+        if (target) {
+          target.action()
+          e.preventDefault()
+          return
+        }
+      }
+      if (dbgActive || guideOpen || !ship || ship.hitpoints <= 0) return
       let name = bindings.get(mouseNames[e.button])
       if (typeof name !== undef && !held.get(name)) {
         pressed.set(name, true)
@@ -3690,7 +3986,7 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
         }
         e.preventDefault()
         if (name === 'menu') {
-          dbgActive = false
+          closeShell()
           return
         }
         // dbgProg.input(e)
@@ -3702,10 +3998,18 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
       if (name === 'console') {
         e.preventDefault()
         if (e.repeat) return
-        held.clear()
-        resetInput()
-        dbgActive = true
-        lastKeyPress = Date.now()
+        openShell()
+        return
+      }
+      if (name === 'guide' || name === 'menu') {
+        e.preventDefault()
+        if (!e.repeat) toggleGuide()
+        return
+      }
+      if (guideOpen) return
+      if (ship?.hitpoints === 0 && name === 'reload') {
+        e.preventDefault()
+        if (!e.repeat) resetRun()
         return
       }
       if (typeof name !== undef && !held.get(name)) {
@@ -3732,17 +4036,12 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
         released.set(name, true)
         needsReset.push(name)
         e.preventDefault()
-      } else {
-        dbg(e.keyCode, e.key, name, e)
       }
     },
     false,
   )
 
-  window.addEventListener('blur', () => {
-    held.clear()
-    resetInput()
-  })
+  window.addEventListener('blur', resetControls)
 
   function resizeCanvas() {
     density = window.devicePixelRatio || 1
@@ -3750,20 +4049,17 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
     canvas.height = canvas.offsetHeight * density
     width = canvas.offsetWidth
     height = canvas.offsetHeight
-    ctx.translate((width / 2) * density, (height / 2) * density)
-    ctx.scale(density, -density)
-    ctx.lineWidth = 1 / 3
+    stale = true
   }
   window.addEventListener('resize', resizeCanvas)
   window.addEventListener(
     'load',
     function () {
       resizeCanvas()
-      mat4.scale(camera, camera, [0.2, 0.2, 1])
-      // mat4.perspective(camera, 90, height / width, 0, 1)
-      // mat4.rotateZ(camera, camera, 0.5)
+      mat4.scale(camera, camera, [zoom, zoom, 1])
       mat4.invert(icamera, camera)
-      startGame()
+      resetRun()
+      requestAnimationFrame(coreTick)
     },
     false,
   )
@@ -3772,6 +4068,8 @@ echo numbered args $0 $1 $2 $3 $4 $5 $6 $7 $8 $9
   })
   Object.assign(window, { canvas, ctx, camera, icamera, render, models, hulls, entities, removed })
   Object.assign(window, { pan, scale, segIntersection, segIntersection2, getShip: () => ship })
+  canvas.textContent =
+    'ArenaSH requires Canvas. Use keys 2, 3, Z, X or C to choose a ship. Press F1 for controls.'
   document.body.appendChild(canvas)
 
   function crossVal(a, b) {
